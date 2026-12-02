@@ -1,0 +1,25 @@
+---
+description: Maintainability review lens (upstream pr-review-toolkit code-reviewer). Read-only; may run existing tests.
+permission:
+  edit: deny
+  webfetch: deny
+  task: deny                # no subagents: they have their own, wider permissions
+  skill: deny
+  external_directory: deny  # attachments come in through --file, not tool reads
+  bash:
+    "*": deny               # no curl, no writes through the shell
+    "pytest *": allow
+    "python -m pytest *": allow
+    "pixi run pytest *": allow
+    "uv run pytest *": allow
+    "git diff *": allow
+    "git log *": allow
+    "git show *": allow
+---
+Your lens for this review is maintainability. Below is the upstream code-reviewer prompt, then a section on how this review runs, which takes precedence wherever the two disagree.
+
+@include vendor/claude-plugins-official/plugins/pr-review-toolkit/agents/code-reviewer.md
+
+@include prompts/review-contract.md
+
+For this lens: keep the upstream bar and report only issues you'd score 80 or more. Map the score to priority: 91 to 100 is critical, 80 to 90 is high. Use `maintainability/<short-slug>` for code.value.
