@@ -14,8 +14,8 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 **Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`):
 
-1. Create the GitHub App and install it on SchmidtDSE (see GitHub access: it must be org-owned or public to install there). An org owner approves the install.
-2. On the host: put the key and `app.env` in `~/.config/smrt-review/`. Export `OPENROUTER_API_KEY` and launch VS Code from that shell (`code .`); `containerEnv` reads the variable from VS Code's environment, so a VS Code started from the dock passes an empty key. Rebuild the dev container.
+1. Create your own GitHub App and install it on SchmidtDSE, at least for fire-recovery-backend (see GitHub access: it must be org-owned or public to install there). An org owner approves the install. OpenCode's public "OpenCode Agent" App (owned by anomalyco) won't do: minting needs a private key only the App's owner has.
+2. On the host: save the App's key and `app.env` in `~/.config/smrt-review/`, then run `scripts/host/setup.sh`. It stores your OpenRouter key, checks it against OpenRouter (warning if it has no spend limit), and checks the App config. Rebuild the dev container.
 3. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`. The tokens land in the folder this container mounts.
 4. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
 
@@ -50,6 +50,7 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `prompts/review-contract.md` | The output contract every review lens shares |
 | `vendor/claude-plugins-official` | Upstream prompts, a shallow submodule pinned at `e599fbc` (Apache-2.0) |
 | `scripts/build_agents.sh` | Expands `@include` and writes the agents into OpenCode's agent folder |
+| `scripts/host/setup.sh` | Runs on the host, once: stores and checks your OpenRouter key, checks the App config |
 | `scripts/host/mint_token.sh` | Runs on the host: mints the App's tokens for one repo |
 | `manifests/` | Reusable run lists (`quick.csv`) |
 | `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
@@ -126,7 +127,7 @@ What `lib/run.sh` does for every run:
 
 - **Idempotency.** Any non-error line for the run key means done, so it's skipped. Errored runs are retried. `verify` and `followup` keys add a hash of their inputs, so new findings at the same head mean a new run.
 - **Scratch worktree** at the PR head in `$TMPDIR`. `node_modules` and `.venv` are symlinked in from the checkout. The worktree is removed on any exit.
-- **The call:** `opencode run --format json --agent review-<lens> -m openrouter/<model> --file <attachments> "<prompt>"`, inside the worktree. `GH_TOKEN`, `GITHUB_TOKEN` and VS Code's git askpass hooks are removed from its environment (`no_creds`). The raw event stream is saved as `pr-<N>.<run>.raw`.
+- **The call:** `opencode run --format json --agent review-<lens> -m openrouter/<model> --file <attachments> "<prompt>"`, inside the worktree. The OpenRouter key is exported for this one process (never in argv). `GH_TOKEN`, `GITHUB_TOKEN` and VS Code's git askpass hooks are removed from its environment (`no_creds`). The raw event stream is saved as `pr-<N>.<run>.raw`.
 - **Outcome check:** `git add -A` (excluding the dependency symlinks), then `git diff --cached --name-only`. For a review, any change fails the run and its findings are discarded. Fix the cause (often an unignored test byproduct) and the retry logic re-runs it.
 - **Collect:** take the `text` events, keep only lines that parse as JSON objects, and record an error if none do. A crash or non-zero exit is an error too.
 - **Stamp:** add the metadata and `usage`, and rewrite worktree paths to repo-relative ones so quickfix jumps still work. `usage` is summed from `step-finish` events, with field names checked against OpenCode 1.18.28. Re-check them when you bump it. OpenRouter's activity page is the real bill. Spend on a PR: `jq -s 'map(.usage.cost // 0) | add' pr-<N>.jsonl`.
@@ -153,11 +154,13 @@ In the repo's dev container: from a VS Code terminal, or `devcontainer exec --wo
 
 Other repos' dev containers install smrt-review with an `on_build` script. It runs as the container user, or `chown`s afterwards, since the agent folder is per user. It clones a pinned tag with submodules, links `bin/smrt-*` onto the `PATH`, runs `scripts/build_agents.sh`, and sets `SMRT_TEST_CMD`. `devcontainer.json` mounts the token folder. This repo's own container does the same in `postCreateCommand`.
 
+**The OpenRouter key** is a file on the host, `~/.config/smrt-review/secrets/openrouter.key` (mode 600), written once by `scripts/host/setup.sh`. Every repo's dev container mounts `secrets/` read-only. The App's private key sits one folder up, so it never comes in. The key is in no container's environment. The runner reads it per run (`need_key`, before any model call) and exports it to the OpenCode process alone, so terminals, Claude Code and `smrt-test`'s own test run never see it. The model's process has it, as it must, and so do the commands it runs. If `OPENROUTER_API_KEY` is set, it wins over the file; that's the path for CI. Use a dedicated key with a spend cap.
+
 Calling `smrt-review` with no arguments will open a [gum](https://github.com/charmbracelet/gum) picker (PR, models, lenses, confirm) that writes a manifest and runs it. Without a terminal it refuses. Not built yet; for now it prints usage.
 
 ### CI
 
-The same command through [devcontainers/ci](https://github.com/devcontainers/ci). CI stops at findings: it uploads `smrt-design/reviews/` as an artifact, never posts as you, and never runs `smrt-test`. Optionally, reviewdog can turn high and critical findings into check annotations. Run on manual dispatch or a label, on branches in the repo. Never use `pull_request_target`, never run on forks, and never run on every push, since `smrt-test` commits would re-trigger the grid. `OPENROUTER_API_KEY` and the App key are secrets. [create-github-app-token](https://github.com/actions/create-github-app-token) mints a read-only token into the token folder, and CI never gets a write token. Pull results locally with `gh run download`.
+The same command through [devcontainers/ci](https://github.com/devcontainers/ci). CI stops at findings: it uploads `smrt-design/reviews/` as an artifact, never posts as you, and never runs `smrt-test`. Optionally, reviewdog can turn high and critical findings into check annotations. Run on manual dispatch or a label, on branches in the repo. Never use `pull_request_target`, never run on forks, and never run on every push, since `smrt-test` commits would re-trigger the grid. `OPENROUTER_API_KEY` (read from the environment in CI, instead of the file) and the App key are secrets. [create-github-app-token](https://github.com/actions/create-github-app-token) mints a read-only token into the token folder, and CI never gets a write token. Pull results locally with `gh run download`.
 
 ## GitHub access: the smrt App
 
@@ -292,6 +295,7 @@ What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher p
 - Lenses are vendored from pr-review-toolkit as a pinned submodule, and built into the global agent folder by each repo's dev container. `smrt-review` fails loudly if an agent is missing.
 - GitHub access is a GitHub App, never your login. Tokens are minted on the host per repo, split into read and write, and last an hour with no refresh. The key stays on the host, and rulesets protect the default branch.
 - Setup fetches the PR head to `refs/smrt/pr-<N>`. Your checkout is never touched.
+- The OpenRouter key is a host file mounted read-only into every container and handed to OpenCode alone, with `OPENROUTER_API_KEY` as the override for CI.
 - The test command is `SMRT_TEST_CMD`, an env var for now.
 - Review output stays local in v0, excluded via `.git/info/exclude`. A context-only submodule comes later.
 - Comments are posted with octo.nvim, with `gh api` as the fallback.
