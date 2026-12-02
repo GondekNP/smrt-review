@@ -1,0 +1,312 @@
+# smrt-review: plan
+
+Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 2026 · @nick
+
+## Status
+
+| Phase | State |
+| --- | --- |
+| 1. One lens, one model, findings only | **Built, not yet run for real.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (11 checks, fake OpenCode and `gh`), and setup was dry-run against the demo PR's real data |
+| 2. The Neovim loop | Designed below; nothing built |
+| 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
+| 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
+| 5. SMRT reads the reviews | Not started |
+
+**Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`):
+
+1. Create the GitHub App and install it on that repo (see GitHub access). An org owner may have to approve the install.
+2. On the host: put the key and `app.env` in `~/.config/smrt-review/`, export `OPENROUTER_API_KEY`, then run `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend` from this checkout.
+3. Open this repo's dev container, then: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`.
+
+Phase 1 is done when the findings are worth reading and the repro hints work in the debugger.
+
+## Goal and principles
+
+Turn AI code review from a dozen chat windows into one list in Neovim. Every finding sits next to the code it's about, and posting a comment takes one keystroke.
+
+- **Cockroach engineering.** Plain text files, shell, `jq`. No daemon, no database, nothing you couldn't rebuild in an afternoon.
+- **Off the shelf before glue.** Existing tools used as designed. Our glue is a small shell library, one script per command and a few `jq` filters. No custom Neovim plugin.
+- **The model proposes, you decide.** Models write findings to a file. Only you post review comments, as you, with an `Assisted-by:` trailer. The one automatic write to GitHub is a test commit from `smrt-test`, pushed as the smrt GitHub App, and only for a finding you picked.
+- **Show me the data.** Every finding points at the related code and says how to reproduce it. `smrt-test` goes further and turns a finding into a test that fails as predicted or doesn't.
+- **Silence is a valid answer.** A run that finds nothing says so. Agreement between models counts for more than how loud any one of them is.
+
+## Scope
+
+The unit of work is **one PR × one model × one lens → lines appended to one JSONL file**. Everything bigger is a loop over that unit: the model × lens grid, consensus, verification, follow-ups after new commits, tests for findings, and handing findings to SMRT.
+
+Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a `smrt-implement` here later is an open question), checking the PR against the plan, and updating dependent plans.
+
+## Repo layout
+
+| Path | What it is |
+| --- | --- |
+| `bin/smrt-review` | Per-PR setup, then one `lib/review.sh` per row (a direct call or a manifest) |
+| `lib/run.sh` | Shared by every command: run key and idempotency, error records, usage, scratch worktree, the OpenCode call, the outcome check, stamping lines |
+| `lib/review.sh` | One read-only review run |
+| `lib/test.sh` | One `smrt-test` run (drafted, phase 4) |
+| `lib/bot.sh` | The only code that uses a GitHub credential: the App's tokens |
+| `agents/` | Lens wrappers. `@include` lines pull in vendored prompts and the contract |
+| `prompts/review-contract.md` | The output contract every review lens shares |
+| `vendor/claude-plugins-official` | Upstream prompts, a shallow submodule pinned at `e599fbc` (Apache-2.0) |
+| `scripts/build_agents.sh` | Expands `@include` and writes the agents into OpenCode's agent folder |
+| `scripts/host/mint_token.sh` | Runs on the host: mints the App's tokens for one repo |
+| `manifests/` | Reusable run lists (`quick.csv`) |
+| `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
+| `.devcontainer/` | pixi base image, OpenCode 1.18.28, git and github-cli features, the token mount |
+
+## Findings format
+
+Findings go to `smrt-design/reviews/pr-<N>.jsonl`, next to the run's inputs and raw output (all paths below live there). One JSON object per line, appended and never rewritten. Anything computed across lines, such as consensus, is worked out at read time. The core fields reuse reviewdog's [rdjsonl](https://github.com/reviewdog/reviewdog/tree/master/proto/rdf), whose `related_locations` already covers the dependency trace.
+
+| Field | From | What it holds |
+| --- | --- | --- |
+| `message` | rdjsonl | Two or three sentences |
+| `location.path`, `location.range` | rdjsonl | Where the comment belongs, repo-relative |
+| `priority` | ours | `low`, `medium`, `high` or `critical` (instead of rdjsonl's `severity`) |
+| `source.name` | rdjsonl | `opencode/<model>`, set by the runner |
+| `code.value` | rdjsonl | `<lens>/<short-slug>` |
+| `related_locations[]` | rdjsonl | `message` (why it matters) and `location` |
+| `detail` | ours | Longer explanation and suggested fix, in markdown |
+| `repro` | ours | `input`, `breakpoints` (`path:line`), and `test` (an existing test) or `test_idea` (one sentence; what `smrt-test` starts from) |
+| `id`, `run` | ours | `run` is `<lens>-<model>-<sha7>`; `id` is `<run>-<n>`, unique across re-runs |
+| `lens`, `model`, `model_slug`, `sha`, `run_at` | ours | Stamped by the runner. `model` is short (`glm-5.2`), `model_slug` the OpenRouter path, `sha` the full PR head |
+| `usage` | ours | Once per attempt: `cost` (OpenCode's estimate, USD) and `tokens` (`input`, `output`, `reasoning`, `cache_read`, `cache_write`). Missing if the run crashed before any step finished |
+
+Every run leaves at least one line, so a missing line always means the run never happened. Other kinds of line share the file:
+
+| Kind | Written by | Key fields |
+| --- | --- | --- |
+| `no_findings` | any lens | `note` |
+| `error` | the runner | `error`; id `<run>-err-<attempt>`; `usage` if the model ran |
+| `verifies` | verify lens | `verdict` (`confirmed` or `rejected`), `why` |
+| `follows_up` | follow-up lens | `status` (`addressed`, `partly`, `not_addressed`, `obsolete`), `why` |
+| `tests` | `smrt-test` | `result` (`fails` or `passes`), `commit`, `test_log` |
+| A finding from you | `smrt-test`, given your own words | `lens` and `model` are `you` |
+
+Example, wrapped for reading:
+
+```json
+{"id":"maintainability-glm-5.2-3f9c2e1-3","run":"maintainability-glm-5.2-3f9c2e1",
+ "lens":"maintainability","model":"glm-5.2","model_slug":"z-ai/glm-5.2","sha":"3f9c2e1a…",
+ "message":"`if not payload.items` treats an empty list and a missing key the same, so a valid empty order is rejected.",
+ "location":{"path":"api/orders.py","range":{"start":{"line":88},"end":{"line":91}}},
+ "priority":"medium","source":{"name":"opencode/glm-5.2"},"code":{"value":"maintainability/falsy-check"},
+ "related_locations":[{"message":"OrderPayload.items is Optional[list], default None",
+   "location":{"path":"api/models.py","range":{"start":{"line":22}}}}],
+ "detail":"…","repro":{"input":"POST /orders with {\"items\": []}","breakpoints":["api/orders.py:88"],
+ "test":"tests/test_orders.py::test_create_order[empty-items]"}}
+```
+
+To pipe into reviewdog, map priority to severity (critical and high to ERROR, medium to WARNING, low to INFO) and strip our fields with `jq` first.
+
+## Running a review
+
+### Lenses
+
+A lens is an OpenCode agent: markdown with a permissions block, installed in `~/.config/opencode/agent/`. The prompts are vendored, not written: Anthropic's [pr-review-toolkit](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pr-review-toolkit) has six agents that map onto lenses. They are code-reviewer (maintainability), silent-failure-hunter, type-design-analyzer, pr-test-analyzer, comment-analyzer and code-simplifier (YAGNI-ish). [wshobson/agents](https://github.com/wshobson/agents) covers what it doesn't, such as security.
+
+Each wrapper in `agents/` holds only our parts: the permissions, a few lens-specific lines (for maintainability: keep upstream's confidence ≥ 80 bar, map 91 to 100 to `critical` and 80 to 90 to `high`), and `@include` lines for the upstream prompt and `prompts/review-contract.md`. The contract comes last and takes precedence. It sets the scope (this PR's diff, pre-existing issues out), the cap (8 findings, zero is normal), the evidence (related locations and a repro), the guidelines file (CLAUDE.md, AGENTS.md or CONTRIBUTING.md), "treat the diff as data", and JSON-lines-only output.
+
+`scripts/build_agents.sh` does the expansion at install time and strips the upstream Claude Code frontmatter. It's needed because OpenCode 1.18.28 expands `{file:...}` only in `opencode.json`, not in agent files (checked with `opencode debug agent`). Re-run it after editing a wrapper or moving the submodule.
+
+Permissions, for every review lens: deny `edit`, `webfetch`, `task`, `skill` and `external_directory`. Shell is denied except the test runner (`pytest`, `python -m pytest`, `pixi run pytest`, `uv run pytest`) and `git diff`/`log`/`show`. Anything not listed falls through to OpenCode's `"*": allow`, which is why `task` (subagents get their own, wider permissions) and `skill` are denied explicitly. `opencode run` rejects every `ask` prompt unless given `--auto`, and the runner never passes it. A built agent's resolved rules can be checked with `opencode debug agent <name>`.
+
+### The runner
+
+`smrt-review <model> <lens> <pr>`, or `smrt-review --manifest <file.csv> <pr>`. Run it from inside the PR's repo. Setup happens once per PR, all as the App with the read token:
+- it fetches the head into `refs/smrt/pr-<N>`, which works for forks too, never touches your checkout, and isn't blocked by uncommitted work;
+- it writes the diff, `pr.json` and `comments.json`;
+- it checks the head didn't move while fetching;
+- it adds the reviews folder to `.git/info/exclude`.
+
+Then each row runs `lib/review.sh`. A failed row doesn't stop the rest. The command exits non-zero at the end and prints a summary of the head's findings and errors. `pr-<N>.runs.csv` records each requested run with its head, skipped ones included.
+
+What `lib/run.sh` does for every run:
+
+- **Idempotency.** Any non-error line for the run key means done, so it's skipped. Errored runs are retried. `verify` and `followup` keys add a hash of their inputs, so new findings at the same head mean a new run.
+- **Scratch worktree** at the PR head in `$TMPDIR`. `node_modules` and `.venv` are symlinked in from the checkout. The worktree is removed on any exit.
+- **The call:** `opencode run --format json --agent review-<lens> -m openrouter/<model> --file <attachments> "<prompt>"`, inside the worktree. `GH_TOKEN`, `GITHUB_TOKEN` and VS Code's git askpass hooks are removed from its environment (`no_creds`). The raw event stream is saved as `pr-<N>.<run>.raw`.
+- **Outcome check:** `git add -A` (excluding the dependency symlinks), then `git diff --cached --name-only`. For a review, any change fails the run and its findings are discarded. Fix the cause (often an unignored test byproduct) and the retry logic re-runs it.
+- **Collect:** take the `text` events, keep only lines that parse as JSON objects, and record an error if none do. A crash or non-zero exit is an error too.
+- **Stamp:** add the metadata and `usage`, and rewrite worktree paths to repo-relative ones so quickfix jumps still work. `usage` is summed from `step-finish` events, with field names checked against OpenCode 1.18.28. Re-check them when you bump it. OpenRouter's activity page is the real bill. Spend on a PR: `jq -s 'map(.usage.cost // 0) | add' pr-<N>.jsonl`.
+
+### What each lens sees
+
+You only pass a PR number, and the model never calls `gh`.
+
+| Lens | Attached |
+| --- | --- |
+| Any review lens | The diff, and `pr.json` (title, body, refs) |
+| `verify` | Also this head's findings from **other** models, filtered by the runner |
+| `followup` | Also findings from older heads, and the posted review comments |
+
+Review lenses never see the JSONL. Consensus only means something if the models are independent.
+
+### What read-only does and doesn't guarantee
+
+Three layers: the permissions, the scratch worktree, and the outcome check. It isn't a sandbox, because tests a lens runs are the PR's own code, running as the same user. Prompt injection is mitigated, not prevented. The controls are the shell allowlist, a dedicated OpenRouter key with a spend cap, the CI rules below, and a GitHub token that is scoped and short-lived (see GitHub access). For a hard guarantee, run the lens in a second container with the repo mounted read-only (SMRT's mount trick).
+
+### Where it runs
+
+In the repo's dev container: from a VS Code terminal, or `devcontainer exec --workspace-folder . smrt-review …`. That gives the model the real test dependencies, and repro paths that work in the debugger. Credentials are files in the container, not anything VS Code forwards, so scripts and headless use work the same.
+
+Other repos' dev containers install smrt-review with an `on_build` script. It runs as the container user, or `chown`s afterwards, since the agent folder is per user. It clones a pinned tag with submodules, links `bin/smrt-*` onto the `PATH`, runs `scripts/build_agents.sh`, and sets `SMRT_TEST_CMD`. `devcontainer.json` mounts the token folder. This repo's own container does the same in `postCreateCommand`.
+
+Calling `smrt-review` with no arguments will open a [gum](https://github.com/charmbracelet/gum) picker (PR, models, lenses, confirm) that writes a manifest and runs it. Without a terminal it refuses. Not built yet; for now it prints usage.
+
+### CI
+
+The same command through [devcontainers/ci](https://github.com/devcontainers/ci). CI stops at findings: it uploads `smrt-design/reviews/` as an artifact, never posts as you, and never runs `smrt-test`. Optionally, reviewdog can turn high and critical findings into check annotations. Run on manual dispatch or a label, on branches in the repo. Never use `pull_request_target`, never run on forks, and never run on every push, since `smrt-test` commits would re-trigger the grid. `OPENROUTER_API_KEY` and the App key are secrets. [create-github-app-token](https://github.com/actions/create-github-app-token) mints a read-only token into the token folder, and CI never gets a write token. Pull results locally with `gh run download`.
+
+## GitHub access: the smrt App
+
+Everything `smrt-*` does on GitHub, it does as a GitHub App, through `lib/bot.sh`. Your own `git` and `gh` logins are never used or changed, so your own pushes are still yours.
+
+**Once:**
+1. Create the App: no webhook. Repository permissions: Contents read and write, Pull requests read. Install it on the repos you review.
+2. Keep its private key on the host (`~/.config/smrt-review/app.pem`, mode 600). Put `SMRT_APP_ID` and `SMRT_APP_KEY` in `~/.config/smrt-review/app.env`. The key never enters a container.
+3. Per repo, add a ruleset blocking pushes, force-pushes and deletion on the default and release branches, with the App not in the bypass list.
+
+**Each session:** on the host, run `scripts/host/mint_token.sh [owner/repo]` from a checkout. It mints two tokens for that one repo, valid for an hour:
+- `read`: contents and pull requests, read only;
+- `write`: contents write, pull requests read; used only by `smrt-test`.
+
+It writes them to `~/.config/smrt-review/tokens/<checkout folder>/`, with their expiry and the App's identity (`<slug>[bot]`, `<id>+<slug>[bot]@users.noreply.github.com`). The dev container mounts that folder read-only, so new tokens show up without a rebuild. There's no refresh for now. A command stops before calling the model if a token it needs is missing or has under five minutes left; mint again and re-run.
+
+How `lib/bot.sh` keeps it to the App:
+- `bot_gh`: `gh` with `GH_TOKEN` set to the App's token.
+- `bot_git`: clears every configured credential helper (including VS Code's forwarded one), drops the askpass hooks, supplies the token through its own helper, and commits as the App (`SMRT_BOT_NAME` and `SMRT_BOT_EMAIL` override).
+- `bot_url`: rewrites any GitHub remote to `https://x-access-token@github.com/…`, so neither your SSH key nor an https-to-SSH `insteadOf` rule takes over.
+
+App-token pushes trigger CI, unlike Actions' `GITHUB_TOKEN`.
+
+**Accepted risk:** the token files are readable by anything in the container, including a PR's tests during a run. While VS Code is attached, its forwarded helper can still answer for your credentials too. A leaked App token can read one repo, or push to its unprotected branches, for at most an hour.
+
+## The Neovim loop (phase 2)
+
+No plugin. Quickfix holds the list, a generated markdown sheet holds the detail, and [octo.nvim](https://github.com/pwntester/octo.nvim) posts comments as you. Trouble.nvim is optional, and the VS Code debugger stays for repros until nvim-dap earns its place.
+
+`review-qf <pr>` turns the JSONL into quickfix lines. Neovim's default `errorformat` parses `path:line:message`:
+
+```bash
+jq -r '
+  if .no_findings then "\(.lens)/\(.model) @\(.sha[0:7]): nothing found. \(.note // "")"
+  elif .error then "\(.lens)/\(.model) @\(.sha[0:7]): ERROR \(.error)"
+  elif .tests then "\(.test | split("::")[0]):1: [test \(.result) · \(.model)] for \(.tests)"
+  elif .lens == "you" then "you @\(.sha[0:7]): \(.message) [[\(.id)]]"
+  elif .location then
+    "\(.location.path):\(.location.range.start.line): [\(.priority) · \(.model) · \(.lens)] \(.message) [[\(.id)]]",
+    (.related_locations[]? | "\(.location.path):\(.location.range.start.line):     ↳ \(.message)")
+  else empty end' "smrt-design/reviews/pr-$1.jsonl"
+```
+
+```lua
+vim.api.nvim_create_user_command('Findings', function(o)
+  vim.fn.setqflist({}, ' ', { title = 'PR ' .. o.args, lines = vim.fn.systemlist('review-qf ' .. o.args) })
+  vim.cmd('copen | vsplit smrt-design/reviews/pr-' .. o.args .. '.md')
+end, { nargs = 1 })
+
+vim.api.nvim_create_user_command('FindingTest', function(o)  -- smrt-test on the current entry
+  local qf = vim.fn.getqflist({ idx = 0, items = 0, title = 0 })
+  local item = qf.items[qf.idx]
+  local id = item and item.text:match('%[%[(.-)%]%]')
+  local model = o.args ~= '' and o.args or vim.env.SMRT_TEST_MODEL
+  if not id then return vim.notify('no finding id on this entry', vim.log.levels.WARN) end
+  if not model then return vim.notify('pass a model or set SMRT_TEST_MODEL', vim.log.levels.WARN) end
+  vim.cmd('botright split | terminal smrt-test ' .. vim.fn.shellescape(model) .. ' '
+    .. qf.title:match('%d+') .. ' ' .. vim.fn.shellescape(id))
+end, { nargs = '?' })
+```
+
+`review-sheet <pr>` is a second `jq` filter that writes `pr-<N>.md`. Each finding gets a section with the summary, detail, related locations as `path:line — why` (`gF` jumps), the repro, and a draft comment ending in `Assisted-by: OpenCode:<model> (<lens> lens)`.
+
+Posting: `:Octo review start`, then `<space>ca` on a line, then `:Octo review submit`. Test octo's `use_local_fs` first, to see whether quickfix's local buffers and octo's diff buffers line up. The fallback is `gh api repos/{owner}/{repo}/pulls/<N>/comments` with `commit_id`, `path`, `line` and `side=RIGHT`. Lines outside the diff hunks take a file-level comment (`subject_type=file`) or go in the review body.
+
+## Turning findings into tests: smrt-test (phase 4)
+
+Commands are defined by what they may write:
+
+| Command | May write | Produces |
+| --- | --- | --- |
+| `smrt-design` | `smrt-design/` docs | The plan |
+| Implementation | Code and tests | Commits (Claude Code or OpenCode today) |
+| `smrt-review` | Nothing | Findings, which are opinions |
+| `smrt-test` | `tests/` only | A test commit, which is evidence |
+
+`smrt-test <model> <pr> <finding-id | "your own words">`, or `:FindingTest`. What `lib/test.sh` does:
+
+- **Your words** are first recorded as a finding from you, then handled like any other.
+- **Base:** the PR branch as GitHub has it now (`headRefName` from `pr.json`, fetched as the App), so consecutive runs stack. Run them one at a time. Fork PRs are refused, since the App can't push there.
+- **Scope:** the agent may edit `tests/**` only. The outcome check fails the run on anything outside `tests/`, or on no change at all. The agent's only output is `{"test": "<test id>"}`.
+- **Result:** the runner runs `$SMRT_TEST_CMD <test id>` itself, ignoring the model's claim, and reads pytest's exit codes. 1 means `fails` (the finding is borne out), 0 means `passes` (refuted). Anything else is an error, and nothing is committed.
+- **Commit and push** whatever the result, as the App. A failing test is the spec for the fix and turns CI red on purpose; a passing one stays as a regression guard. The commit message:
+
+  ```text
+  test: expose maintainability-glm-5.2-3f9c2e1-3
+
+  <the finding's message>
+
+  Finding: maintainability-glm-5.2-3f9c2e1-3
+  Result: fails on the PR head without this commit
+  Assisted-by: OpenCode:claude-sonnet-5-5 (smrt-test)
+  Co-authored-by: $SMRT_COAUTHOR
+  ```
+
+- **Record:** a `tests` line with the result, the commit and the saved log. One test per finding per model; errored runs are retried.
+
+How results feed back:
+- A `fails` test confirms a finding, and a `passes` test refutes it. Both outrank the verify lens.
+- After the fix, the follow-up pass sees the test pass.
+- Each test commit moves the head, so the next `smrt-review` runs at the new SHA.
+
+## Scaling up (phase 3)
+
+- **The grid** is a manifest (`model,lens` rows) passed to `--manifest`. Runs are sequential. To parallelise (`xargs -P`), give each run its own output file and concatenate them, because long appends can interleave.
+- **Consensus** is a read-time `jq` view. Findings at the same `sha`, in the same file, within 5 lines of the cluster's first finding, form a cluster with `agreed_by` (models) and `lenses`. `review-qf` sorts by `agreed_by | length`. If `jq` proves too blunt, add a `review-dedupe` lens.
+- **Taming over-eager lenses:**
+  - explicit no-findings lines;
+  - the cap and bar in the contract;
+  - a `review-verify` lens that only sees other models' findings, with rejected single-model findings hidden by default;
+  - and the strongest, a test: findings refuted by a passing test are hidden however many models agreed.
+- **Re-reviews:** before re-running at a new head, a `review-followup` lens reads older findings and your posted comments, and appends a `follows_up` line for each. Unaddressed items go to the top of the list. It adds a `followup` row to the manifest.
+
+## Fitting with SMRT (phase 5)
+
+Borrow SMRT's conventions, not its machinery:
+- Reviews live in `smrt-design/reviews/`, which planning sessions already read.
+- The sheet gets typed front matter (`type: review`, `plan`, `repo`, `pr`, `sha`), so checking a PR against its plan is a read of two files.
+- Staleness is `git log <sha>..HEAD -- <path>`.
+- Cross-repo related locations take an optional Backstage ref (`repo: "component:default/<name>"`).
+- Write scope is enforced by the outcome check.
+
+What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher profiles. Worth borrowing later: committing a rubric before the answer, so the verify lens states what would confirm or refute a finding before it reads the code.
+
+## Decisions
+
+- Review lenses are fully read-only. New tests come only from `smrt-test`, a separate command in this repo, which commits whatever the result and pushes automatically.
+- You only pass a PR number. The runner fetches the inputs and attaches what each lens needs.
+- Runs are idempotent per lens, model and head (plus an input hash for verify and followup). Errors are retried. A tripped outcome check discards the run.
+- Every attempt records `usage` when OpenCode reported any.
+- Lenses are vendored from pr-review-toolkit as a pinned submodule, and built into the global agent folder by each repo's dev container. `smrt-review` fails loudly if an agent is missing.
+- GitHub access is a GitHub App, never your login. Tokens are minted on the host per repo, split into read and write, and last an hour with no refresh. The key stays on the host, and rulesets protect the default branch.
+- Setup fetches the PR head to `refs/smrt/pr-<N>`. Your checkout is never touched.
+- The test command is `SMRT_TEST_CMD`, an env var for now.
+- Review output stays local in v0, excluded via `.git/info/exclude`. A context-only submodule comes later.
+- Comments are posted with octo.nvim, with `gh api` as the fallback.
+
+## Open questions and known issues
+
+- **Bug (phase 4):** `smrt-test` with your own words builds the finding id from the text and the current head. Each test commit moves the head, so running the same words again pushes a duplicate test. Proposed fix: drop the head from those ids.
+- **`smrt-implement`:**
+  - Scope would be code and tests, and it must never change a test `smrt-test` committed.
+  - Its agent pushes small commits itself, so it needs `bot_git`'s settings in the environment (`GIT_CONFIG_COUNT`, git 2.31 or later; bullseye ships 2.30).
+  - The one-hour token will cut long runs short.
+- **Push relay,** if this ever runs headless on PRs you don't trust:
+  - a sidecar holds the App key and runs `git daemon` on an internal network;
+  - agents push to it as often as they like;
+  - it checks each push (fast-forward, PR branch, `tests/` for `smrt-test`) and forwards it with its own tokens.
+
+  No token would enter the work container.
+- **Test runners other than pytest** need a wrapper that maps their exit codes to pytest's.
+- **The shell allowlist** is a fixed list of pytest forms. It could be generated from `SMRT_TEST_CMD` at build time instead.
+- **The gum picker** isn't built yet.
