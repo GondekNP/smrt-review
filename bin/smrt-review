@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# smrt-review <model> <lens> <pr>          one run, e.g. smrt-review z-ai/glm-5.2 maintainability 51
+# smrt-review --manifest <file.csv> <pr>   one run per row (header: model,lens)
+# Run from anywhere inside the repo the PR belongs to. Does the once-per-PR setup, then runs
+# lib/review.sh per row. Your checkout is never touched: the PR head goes to refs/smrt/pr-<N>.
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")                 # bin/ is symlinked onto the PATH
+lib="$here/../lib"
+. "$lib/bot.sh"
+usage() { echo "usage: smrt-review <model> <lens> <pr> | smrt-review --manifest <file.csv> <pr>" >&2; exit 2; }
+
+case ${1:-} in
+  --manifest) [ $# -eq 3 ] || usage; [ -f "$2" ] || { echo "no manifest: $2" >&2; exit 2; }
+              rows=$(tail -n +2 "$2" | grep -v '^[[:space:]]*$' || true); pr=$3 ;;
+  ""|-h|--help) usage ;;                              # the gum picker comes later
+  *) [ $# -eq 3 ] || usage; rows="$1,$2"; pr=$3 ;;
+esac
+[[ $pr =~ ^[0-9]+$ ]] || usage
+[ -n "$rows" ] || { echo "nothing to run" >&2; exit 2; }
+
+cd "$(git rev-parse --show-toplevel)"
+out=smrt-design/reviews; mkdir -p "$out"
+exclude=$(git rev-parse --git-path info/exclude)      # v0: reviews stay local and untracked
+mkdir -p "$(dirname "$exclude")"
+grep -qxF "$out/" "$exclude" 2>/dev/null || echo "$out/" >> "$exclude"
+
+# Once per PR, so parallel runs never race on it. All of it as the App, read-only.
+bot_git read fetch -q "$(bot_url origin)" "+refs/pull/$pr/head:refs/smrt/pr-$pr"
+sha=$(git rev-parse "refs/smrt/pr-$pr")
+bot_gh read pr diff "$pr" > "$out/pr-$pr.diff"
+bot_gh read pr view "$pr" --json number,title,body,url,baseRefName,headRefName,headRefOid,isCrossRepository \
+  > "$out/pr-$pr.pr.json"
+bot_gh read api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" | jq -s 'add // []' \
+  > "$out/pr-$pr.comments.json"
+[ "$(jq -r .headRefOid "$out/pr-$pr.pr.json")" = "$sha" ] ||
+  { echo "PR #$pr moved while fetching; run again" >&2; exit 1; }
+
+runs="$out/pr-$pr.runs.csv"                           # what ran at each head, findings or not
+[ -f "$runs" ] || echo "model,lens,sha" > "$runs"
+failed=0
+while IFS=, read -r model lens; do
+  echo "$model,$lens,${sha:0:7}" >> "$runs"
+  echo "== $lens · $model · ${sha:0:7}" >&2
+  "$lib/review.sh" "$model" "$lens" "$pr" < /dev/null || failed=$((failed + 1))   # logged as an error record
+done <<<"$rows"
+
+jq -r --arg s "$sha" 'select(.sha == $s) | if .error then "error  \(.run): \(.error)"
+  elif .no_findings then "clean  \(.run): \(.note // "")"
+  elif .location then "\(.priority // "?")\t\(.location.path):\(.location.range.start.line // 1)  \(.message)"
+  else empty end' "$out/pr-$pr.jsonl" >&2
+[ "$failed" -eq 0 ] || { echo "$failed run(s) failed; see the error lines in $out/pr-$pr.jsonl" >&2; exit 1; }
