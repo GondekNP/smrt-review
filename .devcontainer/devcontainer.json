@@ -1,0 +1,38 @@
+{
+  "name": "smrt-review",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspaces/smrt-review",
+  "remoteUser": "vscode",
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "username": "vscode",
+      "userUid": "1000",
+      "userGid": "1000",
+      "installZsh": false
+    },
+    // Your own git: VS Code copies your .gitconfig and forwards your credential helper, as in any
+    // dev container. smrt-* never uses either; it goes to GitHub as the smrt App (lib/bot.sh).
+    "ghcr.io/devcontainers/features/git:1": { "version": "os-provided" },
+    // gh, for smrt-* (with the App's tokens) and for you (gh auth login, kept in the volume below).
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  // The App's tokens, minted on the host by scripts/host/mint_token.sh, one folder per checkout.
+  // Mounted read-only: the container can use them but can't mint or change them. The App's
+  // private key never comes in.
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename}\"",
+  "mounts": [
+    "source=smrt-review-gh-config,target=/home/vscode/.config/gh,type=volume",
+    "source=${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename},target=/home/vscode/.config/smrt-review/tokens,type=bind,readonly"
+  ],
+  // OPENROUTER_API_KEY: a dedicated key with a spend cap. SMRT_COAUTHOR: you, as
+  // "Name <email>", for the Co-authored-by line on smrt-test's commits.
+  "containerEnv": {
+    "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY}",
+    "SMRT_TEST_CMD": "pixi run pytest",
+    "SMRT_COAUTHOR": "${localEnv:SMRT_COAUTHOR}"
+  },
+  "postCreateCommand": "bash .devcontainer/scripts/post_create/link_smrt_review.sh"
+}
