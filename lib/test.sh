@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test.sh <model> <pr> <finding-id | "your own description">
-#   e.g. test.sh anthropic/claude-sonnet-5-5 123 maintainability-glm-5.2-3f9c2e1-3
+#   e.g. test.sh anthropic/claude-sonnet-5.5 123 maintainability-glm-5.2-3f9c2e1-3
 # Writes one test under tests/ that fails if the finding is real, runs it, then commits and
 # pushes it to the PR branch whatever the result.
 model=$1 pr=$2 target=$3

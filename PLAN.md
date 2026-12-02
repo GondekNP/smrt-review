@@ -15,8 +15,9 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 **Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`):
 
 1. Create the GitHub App and install it on that repo (see GitHub access). An org owner may have to approve the install.
-2. On the host: put the key and `app.env` in `~/.config/smrt-review/`, export `OPENROUTER_API_KEY`, then run `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend` from this checkout.
-3. Open this repo's dev container, then: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`.
+2. On the host: put the key and `app.env` in `~/.config/smrt-review/`. Export `OPENROUTER_API_KEY` and launch VS Code from that shell (`code .`); `containerEnv` reads the variable from VS Code's environment, so a VS Code started from the dock passes an empty key. Rebuild the dev container.
+3. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`. The tokens land in the folder this container mounts.
+4. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
 
 Phase 1 is done when the findings are worth reading and the repro hints work in the debugger.
 
@@ -52,7 +53,7 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `scripts/host/mint_token.sh` | Runs on the host: mints the App's tokens for one repo |
 | `manifests/` | Reusable run lists (`quick.csv`) |
 | `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
-| `.devcontainer/` | pixi base image, OpenCode 1.18.28, git and github-cli features, the token mount |
+| `.devcontainer/` | pixi base image, OpenCode 1.18.28, git, github-cli and claude-code features, the token mount |
 
 ## Findings format
 
@@ -248,7 +249,7 @@ Commands are defined by what they may write:
 
   Finding: maintainability-glm-5.2-3f9c2e1-3
   Result: fails on the PR head without this commit
-  Assisted-by: OpenCode:claude-sonnet-5-5 (smrt-test)
+  Assisted-by: OpenCode:claude-sonnet-5.5 (smrt-test)
   Co-authored-by: $SMRT_COAUTHOR
   ```
 

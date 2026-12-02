@@ -58,7 +58,7 @@ jq -se 'any(.[]; .run | startswith("maintainability-qwen3-coder")) and
 [ "$(tail -n +2 smrt-design/reviews/pr-7.runs.csv | wc -l)" = 4 ] || fail "runs.csv: one row per requested run, skipped ones included"
 pass "manifest: a missing agent is an error record, and the other rows still run"
 
-FAKE_OPENCODE=writes smrt-review anthropic/claude-sonnet-5-5 maintainability 7 2>/dev/null && fail "write should fail"
+FAKE_OPENCODE=writes smrt-review anthropic/claude-sonnet-5.5 maintainability 7 2>/dev/null && fail "write should fail"
 jq -se 'any(.[]; .error and (.error | test("read-only lens changed files: stray.txt")))' "$jsonl" >/dev/null ||
   fail "read-only violation not recorded"
 pass "a lens that writes a file fails the run"
