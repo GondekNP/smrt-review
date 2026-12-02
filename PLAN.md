@@ -14,7 +14,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 **Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`):
 
-1. Create the GitHub App and install it on that repo (see GitHub access). An org owner may have to approve the install.
+1. Create the GitHub App and install it on SchmidtDSE (see GitHub access: it must be org-owned or public to install there). An org owner approves the install.
 2. On the host: put the key and `app.env` in `~/.config/smrt-review/`. Export `OPENROUTER_API_KEY` and launch VS Code from that shell (`code .`); `containerEnv` reads the variable from VS Code's environment, so a VS Code started from the dock passes an empty key. Rebuild the dev container.
 3. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`. The tokens land in the folder this container mounts.
 4. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
@@ -164,9 +164,10 @@ The same command through [devcontainers/ci](https://github.com/devcontainers/ci)
 Everything `smrt-*` does on GitHub, it does as a GitHub App, through `lib/bot.sh`. Your own `git` and `gh` logins are never used or changed, so your own pushes are still yours.
 
 **Once:**
-1. Create the App: no webhook. Repository permissions: Contents read and write, Pull requests read. Install it on the repos you review.
-2. Keep its private key on the host (`~/.config/smrt-review/app.pem`, mode 600). Put `SMRT_APP_ID` and `SMRT_APP_KEY` in `~/.config/smrt-review/app.env`. The key never enters a container.
-3. Per repo, add a ruleset blocking pushes, force-pushes and deletion on the default and release branches, with the App not in the bypass list.
+1. Create the App once: no webhook. Repository permissions: Contents read and write, Pull requests read. A *private* App can only be installed on the account that owns it. So either create it under the org that owns most of the repos (an org owner or app manager can), or make it public under your account; public only means other accounts *can* install it, and it can do nothing anywhere without your key.
+2. Install it once per account, your own and each org, choosing "All repositories" so new repos are covered. In an org, an owner approves the install. The installation decides what the App *may* reach; `mint_token.sh` still scopes every token to one repo.
+3. Keep its private key on the host (`~/.config/smrt-review/app.pem`, mode 600). Put `SMRT_APP_ID` and `SMRT_APP_KEY` in `~/.config/smrt-review/app.env`. The key never enters a container.
+4. Add a ruleset blocking pushes, force-pushes and deletion on the default and release branches, with the App not in the bypass list. Use an org-level ruleset where your plan has them; otherwise add one per repo.
 
 **Each session:** on the host, run `scripts/host/mint_token.sh [owner/repo]` from a checkout. It mints two tokens for that one repo, valid for an hour:
 - `read`: contents and pull requests, read only;
