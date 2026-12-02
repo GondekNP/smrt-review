@@ -5,7 +5,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/smrt-smoke.XXXX"); trap 'rm -rf "$t"' EXIT
 export HOME="$t/home" XDG_CONFIG_HOME="$t/home/.config" TMPDIR="$t/tmp" PATH="$src/tests/fake:$PATH"
-unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS VSCODE_GIT_IPC_HANDLE
+unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS VSCODE_GIT_IPC_HANDLE OPENROUTER_API_KEY
 mkdir -p "$TMPDIR" "$HOME"
 git config --global user.name you; git config --global user.email you@example.invalid
 git config --global init.defaultBranch main
@@ -16,6 +16,7 @@ tok="$XDG_CONFIG_HOME/smrt-review/tokens"; mkdir -p "$tok"
 echo ghs_READ > "$tok/read"; echo ghs_WRITE > "$tok/write"
 jq -rn 'now + 3600 | todate' > "$tok/expires"
 echo 'smrt-bot[bot]' > "$tok/name"; echo '1+smrt-bot[bot]@users.noreply.github.com' > "$tok/email"
+sec="$XDG_CONFIG_HOME/smrt-review/secrets"; mkdir -p "$sec"; echo sk-or-file > "$sec/openrouter.key"
 "$src/scripts/build_agents.sh" >/dev/null
 grep -q '^## How this review runs' "$XDG_CONFIG_HOME/opencode/agent/review-maintainability.md" &&
   ! grep -q '^model: opus' "$XDG_CONFIG_HOME/opencode/agent/review-maintainability.md" ||
@@ -67,6 +68,17 @@ FAKE_OPENCODE=prose smrt-review moonshotai/kimi-k2 maintainability 7 2>/dev/null
 jq -se 'any(.[]; .error and (.error | test("no parseable JSON")) and .usage.cost == 0.01)' "$jsonl" >/dev/null ||
   fail "prose-only output not recorded with usage"
 pass "prose-only output is an error record, with its usage"
+
+OPENROUTER_API_KEY=sk-or-env FAKE_EXPECT_KEY=sk-or-env FAKE_OPENCODE=clean \
+  smrt-review google/gemma-4 maintainability 7 2>/dev/null || fail "env key should win over the file"
+pass "the OpenRouter key comes from the file, and OPENROUTER_API_KEY overrides it (CI)"
+
+mv "$sec/openrouter.key" "$t/key.bak"
+smrt-review mistralai/devstral maintainability 7 2>/dev/null && fail "should fail without a key"
+jq -se 'any(.[]; .error and (.error | test("no OpenRouter key")) and (.usage | not))' "$jsonl" >/dev/null ||
+  fail "missing key not recorded as an error before the model ran"
+mv "$t/key.bak" "$sec/openrouter.key"
+pass "without a key it records an error and never calls the model"
 
 [ "$(git worktree list | wc -l)" = 1 ] || fail "scratch worktrees left behind"
 pass "no scratch worktrees left behind"

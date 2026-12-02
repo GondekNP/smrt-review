@@ -25,16 +25,18 @@
   // The App's tokens, minted on the host by scripts/host/mint_token.sh, one folder per checkout.
   // Mounted read-only: the container can use them but can't mint or change them. The App's
   // private key never comes in.
-  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename}\"",
+  // secrets/ holds the OpenRouter key (scripts/host/setup.sh writes it); only the runner reads
+  // it, and hands it to OpenCode alone.
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename}\" \"${localEnv:HOME}/.config/smrt-review/secrets\"",
   "mounts": [
     "source=smrt-review-gh-config,target=/home/vscode/.config/gh,type=volume",
     "source=smrt-review-claude-config,target=/home/vscode/.claude,type=volume",
-    "source=${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename},target=/home/vscode/.config/smrt-review/tokens,type=bind,readonly"
+    "source=${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename},target=/home/vscode/.config/smrt-review/tokens,type=bind,readonly",
+    "source=${localEnv:HOME}/.config/smrt-review/secrets,target=/home/vscode/.config/smrt-review/secrets,type=bind,readonly"
   ],
-  // OPENROUTER_API_KEY: a dedicated key with a spend cap. SMRT_COAUTHOR: you, as
-  // "Name <email>", for the Co-authored-by line on smrt-test's commits.
+  // SMRT_COAUTHOR: you, as "Name <email>", for the Co-authored-by line on smrt-test's commits.
+  // No OPENROUTER_API_KEY here on purpose: see secrets/ above.
   "containerEnv": {
-    "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY}",
     "SMRT_TEST_CMD": "pixi run pytest",
     "SMRT_COAUTHOR": "${localEnv:SMRT_COAUTHOR}"
   },

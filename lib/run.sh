@@ -34,6 +34,11 @@ skip_if_done() {                                       # idempotent: any non-err
 need_agent() {
   local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/agent/$agent.md"
   [ -f "$f" ] || { log "agent not installed: $f (rebuild the dev container?)"; exit 1; }; }
+need_key() {                                           # $OPENROUTER_API_KEY (CI), else the host's file
+  local f="${SMRT_SECRETS_DIR:-$HOME/.config/smrt-review/secrets}/openrouter.key"
+  if [ -n "${OPENROUTER_API_KEY:-}" ]; then key=$OPENROUTER_API_KEY
+  elif [ -s "$f" ]; then key=$(< "$f")
+  else log "no OpenRouter key: run scripts/host/setup.sh on the host, or set OPENROUTER_API_KEY"; exit 1; fi; }
 
 worktree() {                                           # scratch copy at $1; removed on any exit
   wt=$(mktemp -d "${TMPDIR:-/tmp}/smrt-wt.XXXX")
@@ -43,8 +48,9 @@ worktree() {                                           # scratch copy at $1; rem
 
 opencode_run() {                                       # $1 = the prompt; attaches ${files[@]}
   local attach=(); for f in "${files[@]}"; do attach+=(--file "$f"); done
-  # No GitHub token in the model's environment, so it can't use one by habit. Not isolation: see below.
-  (cd "$wt" && env "${no_creds[@]}" \
+  # The OpenRouter key goes to OpenCode alone, and never through argv. No GitHub token in its
+  # environment, so it can't use one by habit. Not isolation: see below.
+  (cd "$wt" && export OPENROUTER_API_KEY="$key" && exec env "${no_creds[@]}" \
     opencode run --format json --agent "$agent" -m "openrouter/$model" "${attach[@]}" "$1") \
     > "$(raw)" || { log "opencode exited $?; see $(basename "$(raw)")"; exit 1; }; }
 

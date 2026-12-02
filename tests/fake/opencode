@@ -2,6 +2,7 @@
 # Fake `opencode run --format json`: emits OpenCode-shaped events. FAKE_OPENCODE selects the case.
 agent=""; while [ $# -gt 0 ]; do case $1 in --agent) agent=$2; shift 2 ;; *) shift ;; esac; done
 [ -z "${GH_TOKEN:-}${GIT_ASKPASS:-}" ] || { echo "credential leaked into the model's environment" >&2; exit 3; }
+[ "${OPENROUTER_API_KEY:-}" = "${FAKE_EXPECT_KEY:-sk-or-file}" ] || { echo "wrong OpenRouter key: '${OPENROUTER_API_KEY:-}'" >&2; exit 6; }
 emit() { jq -cn --arg t "$1" '{type: "text", part: {type: "text", text: $t}}'; }
 case ${FAKE_OPENCODE:-finding} in
   finding) emit "Reviewing as $agent. Some chatter the runner must drop."

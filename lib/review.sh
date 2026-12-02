@@ -20,7 +20,7 @@ run="$lens-$name-${sha:0:7}"
 case $lens in verify|followup)                         # new inputs at the same sha = a new run
   run="$run-$(cat "${files[@]}" | sha256sum | cut -c1-7)" ;; esac
 
-skip_if_done; need_agent; worktree "$sha"
+skip_if_done; need_agent; need_key; worktree "$sha"
 opencode_run "Review PR #$pr (head $sha). The diff and PR description are attached; this tree is a scratch copy."
 changed=$(changed_files)
 [ -z "$changed" ] || { log "read-only lens changed files: ${changed//$'\n'/, }"; exit 1; }

@@ -29,7 +29,7 @@ jq -c --arg f "$fid" 'select(.id == $f)' "$jsonl" > "$in/finding.json"
 files=("$in/finding.json" "$out/pr-$pr.diff" "$out/pr-$pr.pr.json")
 run="test-$name-$fid"                                  # one test per finding per model
 
-skip_if_done; need_agent
+skip_if_done; need_agent; need_key
 err=$(bot_token write 2>&1 >/dev/null) || { log "$err"; exit 1; }   # before spending on the model
 worktree "$sha"
 opencode_run "Write one test that fails if the attached finding is real. PR #$pr, head $sha."
@@ -43,7 +43,7 @@ test_id=$(jq -r 'select(.test) | .test' <<<"$found" | head -n 1)
 
 # The runner runs the test itself. The model's claim about the result doesn't count.
 tlog="pr-$pr.$run.test.log"
-rc=0; (cd "$wt" && env "${no_creds[@]}" $SMRT_TEST_CMD "$test_id") > "$out/$tlog" 2>&1 || rc=$?
+rc=0; (cd "$wt" && env "${no_creds[@]}" -u OPENROUTER_API_KEY $SMRT_TEST_CMD "$test_id") > "$out/$tlog" 2>&1 || rc=$?
 case $rc in                                            # pytest's codes: 1 = a test failed
   1) result=fails ;;                                   # as predicted: evidence for the finding
   0) result=passes ;;                                  # finding refuted; kept as a regression guard
