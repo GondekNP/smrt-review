@@ -17,7 +17,10 @@
     // dev container. smrt-* never uses either; it goes to GitHub as the smrt App (lib/bot.sh).
     "ghcr.io/devcontainers/features/git:1": { "version": "os-provided" },
     // gh, for smrt-* (with the App's tokens) and for you (gh auth login, kept in the volume below).
-    "ghcr.io/devcontainers/features/github-cli:1": {}
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    // Claude Code, to drive and debug smrt-* from inside the container (it brings its own Node).
+    // Log in once; the volume below keeps the login across rebuilds.
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
   },
   // The App's tokens, minted on the host by scripts/host/mint_token.sh, one folder per checkout.
   // Mounted read-only: the container can use them but can't mint or change them. The App's
@@ -25,6 +28,7 @@
   "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename}\"",
   "mounts": [
     "source=smrt-review-gh-config,target=/home/vscode/.config/gh,type=volume",
+    "source=smrt-review-claude-config,target=/home/vscode/.claude,type=volume",
     "source=${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename},target=/home/vscode/.config/smrt-review/tokens,type=bind,readonly"
   ],
   // OPENROUTER_API_KEY: a dedicated key with a spend cap. SMRT_COAUTHOR: you, as

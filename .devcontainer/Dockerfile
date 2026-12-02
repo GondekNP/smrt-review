@@ -20,7 +20,7 @@ RUN apt-get update \
 COPY .devcontainer/scripts/on_build/install_opencode.sh /tmp/install_opencode.sh
 USER $USERNAME
 RUN bash /tmp/install_opencode.sh "$OPENCODE_VERSION" \
-    && mkdir -p /home/$USERNAME/.config/gh /home/$USERNAME/.config/smrt-review/tokens
+    && mkdir -p /home/$USERNAME/.config/gh /home/$USERNAME/.config/smrt-review/tokens /home/$USERNAME/.claude
 ENV PATH=/home/$USERNAME/.opencode/bin:/home/$USERNAME/.local/bin:$PATH
 
 WORKDIR /workspaces/smrt-review
