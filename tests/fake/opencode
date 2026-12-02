@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fake `opencode run --format json`: emits OpenCode-shaped events. FAKE_OPENCODE selects the case.
+agent=""; while [ $# -gt 0 ]; do case $1 in --agent) agent=$2; shift 2 ;; *) shift ;; esac; done
+[ -z "${GH_TOKEN:-}${GIT_ASKPASS:-}" ] || { echo "credential leaked into the model's environment" >&2; exit 3; }
+emit() { jq -cn --arg t "$1" '{type: "text", part: {type: "text", text: $t}}'; }
+case ${FAKE_OPENCODE:-finding} in
+  finding) emit "Reviewing as $agent. Some chatter the runner must drop."
+           emit '{"message":"m","priority":"high","location":{"path":"'"$PWD"'/a.py","range":{"start":{"line":1}}}}' ;;
+  clean)   emit '{"no_findings": true, "note": "checked a.py"}' ;;
+  writes)  echo junk > stray.txt; emit '{"no_findings": true, "note": "n"}' ;;
+  prose)   emit "Looks good to me!" ;;
+esac
+echo '{"type":"step_finish","part":{"type":"step-finish","cost":0.01,"tokens":{"input":10,"output":5,"cache":{"read":2}}}}'

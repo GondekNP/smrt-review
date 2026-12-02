@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Fake gh for the smoke test: answers the three read calls smrt-review makes, and insists on
+# the App's read token.
+[ "${GH_TOKEN:-}" = ghs_READ ] || { echo "fake gh: expected the App's read token, got '${GH_TOKEN:-}'" >&2; exit 4; }
+case "$1 $2" in
+  "pr diff")  echo "diff --git a/a.py b/a.py" ;;
+  "pr view")  jq -n --arg h "$(git rev-parse "refs/smrt/pr-$3")" \
+                '{number: 7, title: "t", body: "b", url: "u", baseRefName: "main", headRefName: "feat", headRefOid: $h, isCrossRepository: false}' ;;
+  "api --paginate") echo '[]'; echo '[]' ;;            # two pages, as gh prints them
+  *) echo "fake gh: unexpected: $*" >&2; exit 5 ;;
+esac
