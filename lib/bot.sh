@@ -8,6 +8,9 @@ no_creds=(-u GH_TOKEN -u GITHUB_TOKEN -u GIT_ASKPASS -u SSH_ASKPASS -u VSCODE_GI
 
 bot_token() {                                          # $1 = read | write; fails if missing or expiring
   [ -s "$tokens/$1" ] || { echo "no $1 token in $tokens: run scripts/host/mint_token.sh on the host" >&2; return 1; }
+  local app; app=$(cat "$tokens/app" 2>/dev/null || true)  # attribution: smrt-* runs OpenCode
+  [ -z "$app" ] || [ "$app" = "${SMRT_APP:-opencode}" ] ||
+    { echo "the tokens in $tokens are for the $app App; mint with --app ${SMRT_APP:-opencode}" >&2; return 1; }
   jq -en --arg e "$(cat "$tokens/expires")" '$e | fromdateiso8601 > now + 300' >/dev/null ||
     { echo "the tokens in $tokens expire at $(cat "$tokens/expires"): mint new ones on the host" >&2; return 1; }
   cat "$tokens/$1"; }

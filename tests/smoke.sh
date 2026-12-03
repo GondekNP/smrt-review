@@ -15,7 +15,7 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 tok="$XDG_CONFIG_HOME/smrt-review/tokens"; mkdir -p "$tok"
 echo ghs_READ > "$tok/read"; echo ghs_WRITE > "$tok/write"
 jq -rn 'now + 3600 | todate' > "$tok/expires"
-echo 'smrt-bot[bot]' > "$tok/name"; echo '1+smrt-bot[bot]@users.noreply.github.com' > "$tok/email"
+echo opencode > "$tok/app"; echo 'smrt-bot[bot]' > "$tok/name"; echo '1+smrt-bot[bot]@users.noreply.github.com' > "$tok/email"
 sec="$XDG_CONFIG_HOME/smrt-review/secrets"; mkdir -p "$sec"; echo sk-or-file > "$sec/openrouter.key"
 "$src/scripts/build_agents.sh" >/dev/null
 grep -q '^## How this review runs' "$XDG_CONFIG_HOME/opencode/agent/review-maintainability.md" &&
@@ -82,6 +82,12 @@ pass "without a key it records an error and never calls the model"
 
 [ "$(git worktree list | wc -l)" = 1 ] || fail "scratch worktrees left behind"
 pass "no scratch worktrees left behind"
+
+echo claude > "$tok/app"
+smrt-review z-ai/glm-5.2 maintainability 7 2>"$t/err" && fail "should refuse another App's tokens"
+grep -q 'for the claude App; mint with --app opencode' "$t/err" || fail "wrong-App message: $(cat "$t/err")"
+echo opencode > "$tok/app"
+pass "tokens minted for another App (e.g. claude) are refused: commits stay attributed right"
 
 rm "$tok/read"
 smrt-review z-ai/glm-5.2 maintainability 7 2>"$t/err" && fail "should fail without a token"
