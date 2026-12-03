@@ -52,3 +52,14 @@ done
   echo "No GitHub App configured yet. Create one (see PLAN.md, GitHub access), then write"
   echo "$conf/apps/opencode.env with SMRT_APP_ID and SMRT_APP_KEY (or SMRT_APP_SIGN_CMD)."; }
 echo "Mint per repo, shortly before a session: scripts/host/mint_token.sh [--app NAME] owner/repo"
+
+# --- Docker Desktop: it can bind-mount only the folders in its file sharing list ----------------
+dd="$HOME/.docker/desktop/settings.json"
+[ -f "$dd" ] || dd="$HOME/.docker/desktop/settings-store.json"
+if [ -f "$dd" ]; then
+  for d in tokens secrets; do
+    jq -e --arg p "$conf/$d" '(.filesharingDirectories // .FilesharingDirectories // [])
+        | any(. as $s | $p == $s or ($p | startswith($s + "/")))' "$dd" >/dev/null ||
+      echo "Docker Desktop doesn't share $conf/$d: add it under Settings > Resources > File sharing (share tokens/ and secrets/, not $conf, so the App key stays out of Docker's VM)" >&2
+  done
+fi
