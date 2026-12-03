@@ -1,31 +1,57 @@
 #!/usr/bin/env bash
-# mint_token.sh [owner/repo]: run on the HOST, from the repo's checkout, before a smrt session.
-# Mints two GitHub App installation tokens for that one repo, valid for an hour:
-#   read   contents read, pull requests read     (smrt-review: checkout, diff, comments)
+# mint_token.sh [--app NAME] [owner/repo]: run on the HOST, from a checkout, before a session.
+# Mints two installation tokens of the GitHub App NAME (default: opencode, which smrt-* uses)
+# for that one repo, valid for an hour:
+#   read   contents read, pull requests read     (smrt-review: fetch, diff, comments)
 #   write  contents write, pull requests read    (smrt-test: commit and push to the PR branch)
-# and writes them, with their expiry and the App's commit identity, to
+# and writes them, with their expiry, the App's name and its commit identity, to
 # ~/.config/smrt-review/tokens/<checkout folder>/, which that repo's dev container mounts read-only.
-# The App's private key stays here on the host. Needs openssl, curl, jq and git, plus
-# SMRT_APP_ID and SMRT_APP_KEY (path to the .pem), for example in ~/.config/smrt-review/app.env.
+#
+# Each App is configured in ~/.config/smrt-review/apps/NAME.env (scripts/host/setup.sh checks it):
+#   SMRT_APP_ID=<the App ID>
+#   SMRT_APP_KEY=<path to the .pem>          # a key in a file, or:
+#   SMRT_APP_SIGN_CMD='<command>'            # a key held elsewhere, e.g. on a YubiKey
+# SMRT_APP_SIGN_CMD runs with the file to sign as $1 and must print the raw RS256 (PKCS#1 v1.5,
+# SHA-256) signature on stdout. For a key in a YubiKey's PIV slot 9c, with OpenSC's pkcs11-tool
+# and Yubico's ykcs11 module (it asks for the PIN, then the key waits for a touch):
+#   SMRT_APP_SIGN_CMD='pkcs11-tool --module /usr/lib/x86_64-linux-gnu/libykcs11.so.2 --login
+#     --sign --mechanism SHA256-RSA-PKCS --id 02 --input-file "$1"'
+# The key never comes into a container. Needs openssl, curl, jq and git.
 set -euo pipefail
 conf="$HOME/.config/smrt-review"
-if [ -f "$conf/app.env" ]; then . "$conf/app.env"; fi
-: "${SMRT_APP_ID:?set SMRT_APP_ID (the GitHub App's id), e.g. in $conf/app.env}"
-: "${SMRT_APP_KEY:?set SMRT_APP_KEY (path to the App's private key), e.g. in $conf/app.env}"
+app=opencode
+if [ "${1:-}" = --app ]; then app=${2:?usage: mint_token.sh [--app NAME] [owner/repo]}; shift 2; fi
+[[ $app =~ ^[a-z0-9-]+$ ]] || { echo "app names are lowercase letters, digits and dashes" >&2; exit 2; }
+env="$conf/apps/$app.env"
+[ -f "$env" ] || { echo "no $env: see PLAN.md (GitHub access), then run scripts/host/setup.sh" >&2; exit 1; }
+SMRT_APP_ID= SMRT_APP_KEY= SMRT_APP_SIGN_CMD=
+. "$env"
+: "${SMRT_APP_ID:?set SMRT_APP_ID in $env}"
+[ -n "$SMRT_APP_SIGN_CMD$SMRT_APP_KEY" ] || { echo "set SMRT_APP_KEY or SMRT_APP_SIGN_CMD in $env" >&2; exit 1; }
 repo=${1:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}
 dest="$conf/tokens/$(basename "$(git rev-parse --show-toplevel)")"   # = the container's mount
 api=${SMRT_GITHUB_API:-https://api.github.com}
 
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
 head=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
 body=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$SMRT_APP_ID" | b64url)
-jwt="$head.$body.$(printf %s "$head.$body" | openssl dgst -sha256 -sign "$SMRT_APP_KEY" -binary | b64url)"
+printf %s "$head.$body" > "$work/jwt-input"
+if [ -n "$SMRT_APP_SIGN_CMD" ]; then
+  echo "signing for the $app App with: ${SMRT_APP_SIGN_CMD%% *}" >&2
+  sh -c "$SMRT_APP_SIGN_CMD" sign "$work/jwt-input" > "$work/sig" ||
+    { echo "signing failed (YubiKey plugged in? right PIN? touched it?)" >&2; exit 1; }
+else
+  openssl dgst -sha256 -sign "$SMRT_APP_KEY" -binary "$work/jwt-input" > "$work/sig"
+fi
+jwt="$head.$body.$(b64url < "$work/sig")"             # one signature per mint: one touch
 
-call() { local auth=$1; shift
-  curl -fsS -H "Authorization: Bearer $auth" -H "Accept: application/vnd.github+json" \
-       -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
-inst=$(call "$jwt" "$api/repos/$repo/installation" | jq -er .id)
+call() { local auth=$1; shift                         # the credential goes on stdin, never argv
+  curl -fsS -H @- -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+       "$@" <<<"Authorization: Bearer $auth"; }
+inst=$(call "$jwt" "$api/repos/$repo/installation" | jq -er .id) ||
+  { echo "the $app App isn't installed on $repo, or its key or ID is wrong" >&2; exit 1; }
 mint() {                                               # $1 = permissions, as JSON
   call "$jwt" -X POST "$api/app/installations/$inst/access_tokens" \
     -d "$(jq -cn --arg r "${repo#*/}" --argjson p "$1" '{repositories: [$r], permissions: $p}')"; }
@@ -38,8 +64,9 @@ umask 077; mkdir -p "$dest"; tmp=$(mktemp -d "$dest/.new.XXXX")
 jq -er .token <<<"$read_json" > "$tmp/read"
 jq -er .token <<<"$write_json" > "$tmp/write"
 jq -er .expires_at <<<"$read_json" > "$tmp/expires"
+echo "$app" > "$tmp/app"                               # smrt-* checks it's the opencode App
 printf '%s[bot]\n' "$slug" > "$tmp/name"               # the identity GitHub links to the App
 printf '%s+%s[bot]@users.noreply.github.com\n' "$bot_id" "$slug" > "$tmp/email"
-for f in read write expires name email; do mv "$tmp/$f" "$dest/$f"; done   # each swap is atomic
+for f in read write expires app name email; do mv "$tmp/$f" "$dest/$f"; done   # each swap is atomic
 rmdir "$tmp"
-echo "tokens for $repo in $dest, valid until $(cat "$dest/expires")"
+echo "$app App ($slug[bot]) tokens for $repo in $dest, valid until $(cat "$dest/expires")"

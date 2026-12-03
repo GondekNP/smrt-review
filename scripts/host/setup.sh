@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# setup.sh: run once on the HOST (again to replace the key). Stores your OpenRouter key in
-# ~/.config/smrt-review/secrets/, which every smrt dev container mounts read-only and only the
-# runner reads, and checks the GitHub App config that mint_token.sh needs.
-# Interactive by default; or pipe the key in: setup.sh < file
+# setup.sh: run on the HOST, once and after any change. Stores your OpenRouter key in
+# ~/.config/smrt-review/secrets/ (every smrt dev container mounts it read-only; only the runner
+# reads it), and checks each GitHub App's config in ~/.config/smrt-review/apps/<name>.env.
+# Interactive by default; or pipe a new key in: setup.sh < file. Re-running keeps a stored key.
 set -euo pipefail
 conf="$HOME/.config/smrt-review"; secrets="$conf/secrets"; keyf="$secrets/openrouter.key"
-umask 077; mkdir -p "$secrets"; chmod 700 "$conf" "$secrets"
+umask 077; mkdir -p "$secrets" "$conf/apps"; chmod 700 "$conf" "$secrets" "$conf/apps"
 
+# --- OpenRouter key ---------------------------------------------------------------------
 ask=1
-if [ -s "$keyf" ] && [ -t 0 ]; then
-  read -rp "An OpenRouter key is already stored. Replace it? [y/N] " a; [ "$a" = y ] || ask=
+if [ -s "$keyf" ]; then
+  if [ -t 0 ]; then read -rp "An OpenRouter key is already stored. Replace it? [y/N] " a; [ "$a" = y ] || ask=
+  else ask=; fi                                        # piped and already stored: keep it
 fi
 if [ -n "$ask" ]; then
   if [ -t 0 ]; then read -rsp "OpenRouter API key (hidden; use a dedicated key with a spend cap): " k; echo
@@ -21,17 +23,32 @@ if [ -n "$ask" ]; then
   printf '%s\n' "$k" > "$keyf.new"; mv "$keyf.new" "$keyf"
   jq -r '.data | "stored the key \(.label // "") · spend limit: \(.limit // "none") · used so far: \(.usage)"' <<<"$info"
   jq -e '.data.limit != null' >/dev/null <<<"$info" || echo "warning: this key has no spend limit; set one on openrouter.ai" >&2
+else
+  echo "OpenRouter key: stored"
 fi
 
-# The GitHub App: mint_token.sh needs both of these, and the key must stay out of secrets/.
-if [ -f "$conf/app.env" ]; then
-  . "$conf/app.env"
-  [ -n "${SMRT_APP_ID:-}" ] || echo "app.env: SMRT_APP_ID is missing" >&2
-  [ -f "${SMRT_APP_KEY:-/nonexistent}" ] || echo "app.env: SMRT_APP_KEY doesn't point at a file" >&2
-  case $(readlink -f "${SMRT_APP_KEY:-x}") in "$(readlink -f "$secrets")"/*)
-    echo "app.env: move the App key out of $secrets, which containers can read" >&2 ;; esac
-  echo "GitHub App: id ${SMRT_APP_ID:-?}; mint tokens per repo with scripts/host/mint_token.sh"
-else
-  echo "GitHub App: not set up yet. Create your own App (see PLAN.md, GitHub access), save its key"
-  echo "as $conf/app.pem (mode 600) and write $conf/app.env with SMRT_APP_ID and SMRT_APP_KEY."
+# --- GitHub Apps: one config per App, e.g. apps/opencode.env, apps/claude.env ------------------
+if [ -f "$conf/app.env" ] && [ ! -e "$conf/apps/opencode.env" ]; then   # the single-App layout
+  mv "$conf/app.env" "$conf/apps/opencode.env"; echo "moved app.env to apps/opencode.env"
 fi
+found=
+for env in "$conf"/apps/*.env; do
+  [ -e "$env" ] || continue; found=1; name=$(basename "$env" .env)
+  ( SMRT_APP_ID= SMRT_APP_KEY= SMRT_APP_SIGN_CMD=; . "$env"
+    [ -n "$SMRT_APP_ID" ] || echo "$name: SMRT_APP_ID is missing" >&2
+    if [ -n "$SMRT_APP_SIGN_CMD" ]; then
+      bin=${SMRT_APP_SIGN_CMD%% *}
+      command -v "$bin" >/dev/null || echo "$name: $bin isn't installed" >&2
+      echo "$name App: id ${SMRT_APP_ID:-?}, signs with $bin (key held outside a file)"
+    else
+      if [ ! -f "$SMRT_APP_KEY" ]; then echo "$name: SMRT_APP_KEY doesn't point at a file" >&2
+      elif [ "$(stat -c %a "$SMRT_APP_KEY")" != 600 ]; then echo "$name: chmod 600 $SMRT_APP_KEY" >&2; fi
+      case $(readlink -f "${SMRT_APP_KEY:-x}") in "$(readlink -f "$secrets")"/*)
+        echo "$name: move the App key out of $secrets, which containers can read" >&2 ;; esac
+      echo "$name App: id ${SMRT_APP_ID:-?}, key file ${SMRT_APP_KEY/#$HOME/\~}"
+    fi )
+done
+[ -n "$found" ] || {
+  echo "No GitHub App configured yet. Create one (see PLAN.md, GitHub access), then write"
+  echo "$conf/apps/opencode.env with SMRT_APP_ID and SMRT_APP_KEY (or SMRT_APP_SIGN_CMD)."; }
+echo "Mint per repo, shortly before a session: scripts/host/mint_token.sh [--app NAME] owner/repo"
