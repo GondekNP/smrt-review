@@ -53,7 +53,7 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `scripts/host/mint_token.sh` | Runs on the host: mints one App's tokens for one repo, signing with a key file or a YubiKey |
 | `manifests/` | Reusable run lists (`quick.csv`) |
 | `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
-| `.devcontainer/` | pixi base image, OpenCode 1.18.28, git, github-cli and claude-code features, the token mount |
+| `.devcontainer/` | pixi bookworm base image, OpenCode 1.18.28, git, github-cli and claude-code features, the token and secrets mounts; `devcontainer-lock.json` pins the features |
 
 ## Findings format
 
@@ -337,7 +337,7 @@ What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher p
 - **Bug (phase 4):** `smrt-test` with your own words builds the finding id from the text and the current head. Each test commit moves the head, so running the same words again pushes a duplicate test. Proposed fix: drop the head from those ids.
 - **`smrt-implement`:**
   - Scope would be code and tests, and it must never change a test `smrt-test` committed.
-  - Its agent pushes small commits itself, so it needs `bot_git`'s settings in the environment (`GIT_CONFIG_COUNT`, git 2.31 or later; bullseye ships 2.30).
+  - Its agent pushes small commits itself, so it needs `bot_git`'s settings in the environment (`GIT_CONFIG_COUNT`, git 2.31 or later; the bookworm image's git is 2.39).
   - The one-hour token will cut long runs short.
 - **Push relay,** if this ever runs headless on PRs you don't trust:
   - a sidecar holds the App key and runs `git daemon` on an internal network;

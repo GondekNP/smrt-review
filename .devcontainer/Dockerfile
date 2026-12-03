@@ -1,4 +1,5 @@
-FROM ghcr.io/prefix-dev/pixi:0.66.0-bullseye-slim@sha256:277abdf0a164c5c83ab8c68dee0ce48638a56a8a5097bd02c20cdd59e9ac66e3
+# bookworm, not bullseye: bullseye's LTS ended in August 2026 and its security packages now 404.
+FROM ghcr.io/prefix-dev/pixi:0.66.0-bookworm-slim@sha256:c7c3e414be3dec7df21b7cecdc662ea1974eea5879768c982d11b7beae132b13
 
 ARG USERNAME=vscode
 ARG USER_UID=1000
