@@ -6,18 +6,17 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 | Phase | State |
 | --- | --- |
-| 1. One lens, one model, findings only | **Built, not yet run for real.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (11 checks, fake OpenCode and `gh`), and setup was dry-run against the demo PR's real data |
+| 1. One lens, one model, findings only | **Built; GitHub side done; first real run pending.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (14 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
 | 2. The Neovim loop | Designed below; nothing built |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
 | 5. SMRT reads the reviews | Not started |
 
-**Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`):
+**Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`). Already done: the App, its install and the rulesets (see GitHub access), plus `scripts/host/setup.sh` and a real mint.
 
-1. Create the shared agent App, `SchmidtDSE Agent`, owned by SchmidtDSE, and install it on fire-recovery-backend and fire-recovery-frontend (see GitHub access). Protect `main` and `dev` with a ruleset first: neither has protection today. OpenCode's public "OpenCode Agent" App (owned by anomalyco) won't do: minting needs a private key, and only its owner has one.
-2. On the host: save the App's key and `app.env` in `~/.config/smrt-review/`, then run `scripts/host/setup.sh`. It stores your OpenRouter key, checks it against OpenRouter (warning if it has no spend limit), and checks the App config. Rebuild the dev container.
-3. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`. The tokens land in the folder this container mounts.
-4. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
+1. Rebuild the dev container.
+2. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`.
+3. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
 
 Phase 1 is done when the findings are worth reading and the repro hints work in the debugger.
 
@@ -27,7 +26,7 @@ Turn AI code review from a dozen chat windows into one list in Neovim. Every fin
 
 - **Cockroach engineering.** Plain text files, shell, `jq`. No daemon, no database, nothing you couldn't rebuild in an afternoon.
 - **Off the shelf before glue.** Existing tools used as designed. Our glue is a small shell library, one script per command and a few `jq` filters. No custom Neovim plugin.
-- **The model proposes, you decide.** Models write findings to a file. Only you post review comments, as you, with an `Assisted-by:` trailer. The one automatic write to GitHub is a test commit from `smrt-test`, pushed as the shared agent App, and only for a finding you picked.
+- **The model proposes, you decide.** Models write findings to a file. Only you post review comments, as you, with an `Assisted-by:` trailer. The one automatic write to GitHub is a test commit from `smrt-test`, pushed as the OpenCode agent App, and only for a finding you picked.
 - **Show me the data.** Every finding points at the related code and says how to reproduce it. `smrt-test` goes further and turns a finding into a test that fails as predicted or doesn't.
 - **Silence is a valid answer.** A run that finds nothing says so. Agreement between models counts for more than how loud any one of them is.
 
@@ -50,8 +49,8 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `prompts/review-contract.md` | The output contract every review lens shares |
 | `vendor/claude-plugins-official` | Upstream prompts, a shallow submodule pinned at `e599fbc` (Apache-2.0) |
 | `scripts/build_agents.sh` | Expands `@include` and writes the agents into OpenCode's agent folder |
-| `scripts/host/setup.sh` | Runs on the host, once: stores and checks your OpenRouter key, checks the App config |
-| `scripts/host/mint_token.sh` | Runs on the host: mints the App's tokens for one repo |
+| `scripts/host/setup.sh` | Runs on the host: stores and checks your OpenRouter key, checks each App's config |
+| `scripts/host/mint_token.sh` | Runs on the host: mints one App's tokens for one repo, signing with a key file or a YubiKey |
 | `manifests/` | Reusable run lists (`quick.csv`) |
 | `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
 | `.devcontainer/` | pixi base image, OpenCode 1.18.28, git, github-cli and claude-code features, the token mount |
@@ -162,33 +161,51 @@ Calling `smrt-review` with no arguments will open a [gum](https://github.com/cha
 
 The same command through [devcontainers/ci](https://github.com/devcontainers/ci). CI stops at findings: it uploads `smrt-design/reviews/` as an artifact, never posts as you, and never runs `smrt-test`. Optionally, reviewdog can turn high and critical findings into check annotations. Run on manual dispatch or a label, on branches in the repo. Never use `pull_request_target`, never run on forks, and never run on every push, since `smrt-test` commits would re-trigger the grid. `OPENROUTER_API_KEY` (read from the environment in CI, instead of the file) and the App key are secrets. [create-github-app-token](https://github.com/actions/create-github-app-token) mints a read-only token into the token folder, and CI never gets a write token. Pull results locally with `gh run download`.
 
-## GitHub access: a shared agent App
+## GitHub access: one App per agent tool
 
 Everything `smrt-*` does on GitHub, it does as a GitHub App, through `lib/bot.sh`. Your own `git` and `gh` logins are never used or changed, so your own pushes are still yours.
 
-The App is deliberately generic: `SchmidtDSE Agent`, committing as `schmidtdse-agent[bot]`. It isn't specific to smrt, so anyone in the org running OpenCode, Claude Code or CI can act through it. The trailers on each commit say who and what made it: `Co-authored-by:` for the person, `Assisted-by:` for the tool and model.
+There's **one App per agent tool**, so GitHub itself attributes every push, PR and audit-log entry to the tool that did it:
+- **`DSE OpenCode`** (`dse-opencode[bot]`, App ID 6034197) exists and is used by `smrt-*`.
+- **A Claude Code App** comes later, the same way.
 
-**Setup, once (an org owner):**
+The Apps aren't specific to smrt: anyone in the org running that tool can act through its App. The trailers still say who and which model: `Co-authored-by:` for the person, `Assisted-by:` for the tool and model. App names must be unique on GitHub and can't match an existing account (`opencode` and `claude` are taken), hence the `DSE` prefix. Renaming later is harmless: the identity is looked up on every mint.
+
+**Setup, once per App (an org owner):**
 1. Create it under SchmidtDSE, private ("Only on this account"), with no webhook. Its permissions are a ceiling, not what every token gets:
    - Contents: read and write.
    - Pull requests: read and write, so general agent use can open PRs. smrt's tokens ask for read only.
    - Metadata: read-only (mandatory).
    - Everything else, **Workflows** included, stays at "No access", so no token can change CI.
-2. Install it on the repos agents may touch. Start with the two fire-recovery repos; "All repositories" later.
-3. Protect the default branch and `dev` (plus release branches) in every repo it's installed on: block deletion and force pushes, and require a pull request. Use an org-level ruleset where the plan allows, otherwise one per repo. The App is never on the bypass list.
-4. Make each person who'll mint tokens an App manager for this App (GitHub docs: "Adding GitHub App managers in your organization").
+2. Install it on the repos agents may touch. Today that's fire-recovery-backend and fire-recovery-frontend; "All repositories" later.
+3. Protect the default branch and `dev` (plus release branches) in every repo it's installed on: block deletion and force pushes, and require a pull request. Done for both fire-recovery repos. Use an org-level ruleset where the plan allows. No App is ever on the bypass list.
+4. Make each person who'll mint tokens an App manager for it (GitHub docs: "Adding GitHub App managers in your organization").
 
-**Keys: one per person.** An App can hold several private keys. Each person generates their own on the App's settings page and keeps it on their own machine:
-- the key itself at `~/.config/smrt-review/app.pem` (mode 600);
-- `SMRT_APP_ID` and `SMRT_APP_KEY` in `~/.config/smrt-review/app.env`.
+**Keys: one per person, per App.** An App can hold several private keys. Each person generates their own and configures it on their own machine in `~/.config/smrt-review/apps/<app>.env`, for example `apps/opencode.env`:
+- `SMRT_APP_ID`;
+- then either `SMRT_APP_KEY`, a `.pem` file with mode 600, kept outside `secrets/`;
+- or `SMRT_APP_SIGN_CMD`, for a key held elsewhere, such as a YubiKey (below).
 
-`scripts/host/setup.sh` checks both. To revoke someone, delete their key; tokens they already minted die within the hour. CI gets its own key, as an org secret, used through `create-github-app-token`. Keys never enter a container.
+`scripts/host/setup.sh` checks every App's config, and moves the older single-App `app.env` into `apps/opencode.env`. To revoke someone, delete their key; tokens they already minted die within the hour. CI gets its own key, as an org secret, used through `create-github-app-token`. Keys never enter a container.
 
-**Each session:** on the host, run `scripts/host/mint_token.sh [owner/repo]` from a checkout. It mints two tokens for that one repo, valid for an hour:
+**YubiKey: a touch per mint.** Holding the App key on a YubiKey means it can't be copied, and every mint needs the key plugged in, its PIN and a touch. Tokens last an hour, so that's at most one touch an hour. This matters most for a long-running `smrt-implement`. The container never needs the YubiKey; minting happens on the host. GitHub generates App keys itself (2048-bit RSA; check with `openssl rsa -in app.pem -noout -text | head -1`), so the key is imported into the YubiKey and the file then destroyed. Needs `ykman`, plus OpenSC's `pkcs11-tool` and Yubico's `ykcs11` module, on the host:
+
+```bash
+openssl rsa -in app.pem -pubout -out app.pub
+ykman piv keys import --pin-policy ONCE --touch-policy ALWAYS 9c app.pem
+ykman piv certificates generate --subject "CN=DSE OpenCode App" 9c app.pub   # some PKCS#11 modules only list keys with a certificate; touch when it blinks
+shred -u app.pem
+# then, in apps/opencode.env, in place of SMRT_APP_KEY:
+SMRT_APP_SIGN_CMD='pkcs11-tool --module /usr/lib/x86_64-linux-gnu/libykcs11.so.2 --login --sign --mechanism SHA256-RSA-PKCS --id 02 --input-file "$1"'
+```
+
+Slot 9c is the PIV signing slot, which ykcs11 exposes as object id 02. The module's path varies by distribution. `mint_token.sh` signs once per mint, and the signing command is tested against a software stand-in, so the first real YubiKey mint is its real test. A backup: generate a second key for the same App on a second YubiKey, so losing one locks no one out.
+
+**Each session:** on the host, run `scripts/host/mint_token.sh [--app NAME] [owner/repo]` from a checkout. The App defaults to `opencode`. It mints two tokens for that one repo, valid for an hour:
 - `read`: contents and pull requests, read only;
 - `write`: contents write, pull requests read; used only by `smrt-test`.
 
-It writes them to `~/.config/smrt-review/tokens/<checkout folder>/`, with their expiry and the App's identity (`<slug>[bot]`, `<id>+<slug>[bot]@users.noreply.github.com`, looked up on every mint, so renaming the App is harmless). The dev container mounts that folder read-only, so new tokens show up without a rebuild. There's no refresh for now. A command stops before calling the model if a token it needs is missing or has under five minutes left; mint again and re-run.
+It writes them to `~/.config/smrt-review/tokens/<checkout folder>/`, with their expiry, the App's name (`app`; `smrt-*` refuses tokens from any App but `opencode`, so commits are never attributed to the wrong tool) and its identity (`<slug>[bot]`, `<id>+<slug>[bot]@users.noreply.github.com`, looked up on every mint, so renaming the App is harmless). The dev container mounts that folder read-only, so new tokens show up without a rebuild. There's no refresh for now. A command stops before calling the model if a token it needs is missing or has under five minutes left; mint again and re-run.
 
 How `lib/bot.sh` keeps it to the App:
 - `bot_gh`: `gh` with `GH_TOKEN` set to the App's token.
@@ -308,7 +325,7 @@ What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher p
 - Runs are idempotent per lens, model and head (plus an input hash for verify and followup). Errors are retried. A tripped outcome check discards the run.
 - Every attempt records `usage` when OpenCode reported any.
 - Lenses are vendored from pr-review-toolkit as a pinned submodule, and built into the global agent folder by each repo's dev container. `smrt-review` fails loudly if an agent is missing.
-- GitHub access is one shared, generic org App (`SchmidtDSE Agent`), never your login. Each person has their own key on their host, revoked by deleting it. Tokens are minted per repo, split into read and write, and last an hour with no refresh. Rulesets keep the App off the default branch and `dev`, and it has no Workflows permission.
+- GitHub access is one org App per agent tool (`DSE OpenCode` now, a Claude Code App later), never your login. Each person has their own key per App: a file, or held on a YubiKey (one touch per mint). Tokens are minted per repo, split into read and write, and last an hour with no refresh. Rulesets keep every App off the default branch and `dev`, and none has the Workflows permission.
 - Setup fetches the PR head to `refs/smrt/pr-<N>`. Your checkout is never touched.
 - The OpenRouter key is a host file mounted read-only into every container and handed to OpenCode alone, with `OPENROUTER_API_KEY` as the override for CI.
 - The test command is `SMRT_TEST_CMD`, an env var for now.
