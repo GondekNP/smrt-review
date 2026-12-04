@@ -6,7 +6,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 | Phase | State |
 | --- | --- |
-| 1. One lens, one model, findings only | **Built; first real run attempted, re-run pending.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
+| 1. One lens, one model, findings only | **Built; pipeline works end to end.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
 | 2. The Neovim loop | Designed below; nothing built |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
@@ -14,21 +14,9 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 **First real run** (2026-12-03, [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51), head `31e0a6a`, `manifests/quick.csv`): tokens, the clone as the App and the per-PR setup worked; all three review attempts ended in error records ($0.080 in all). Causes, all fixed since except the first: the checkout was read-only in the container (Docker Desktop on Linux, see Where it runs), the prompt was read as an attachment, a finding wrapped over several lines wasn't parsed, and the model wrote "no findings" as prose. The one finding recovered met the contract, with real diff lines, but was a false positive.
 
-**Next:** the re-run.
+**The re-run** (2026-12-04, same PR, same head `31e0a6a`, after rebuilding the dev container to pick up the fixes above): clean run, no error record. The lens reported `no_findings` with a one-sentence note matching files actually in the PR's diff — a valid, well-formed outcome under the contract, though with nothing to judge for correctness this time. Cost $0.055, bringing the PR's running total to $0.135. The pipeline — tokens, clone, setup, the model call, parsing, stamping — now works end to end without manual fixing.
 
-1. Rebuild the dev container; post-create must succeed (`smrt-review` on the `PATH`, `~/.config/opencode/agent/review-maintainability.md` present), then `tests/smoke.sh` in the container.
-2. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`.
-3. In the container, clone as the App and run the manifest (errored runs are retried; done ones are skipped):
-
-   ```sh
-   . /workspaces/smrt-review/lib/bot.sh
-   bot_git read clone https://x-access-token@github.com/SchmidtDSE/fire-recovery-backend /tmp/frb
-   cd /tmp/frb && smrt-review --manifest /workspaces/smrt-review/manifests/quick.csv 51
-   ```
-
-   The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow.
-
-Phase 1 is done when the findings are worth reading and the repro hints work in the debugger.
+**Next:** a run that turns up findings, to check they're worth reading and that the repro hints work in the debugger — the real bar for calling phase 1 done.
 
 ## Goal and principles
 
