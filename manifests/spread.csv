@@ -1,5 +1,5 @@
 model,lens
 deepseek/deepseek-v4.1-flash,maintainability
-google/gemini-3.8-flash,maintainability
+minimax/minimax-m3.1-flash,maintainability
 z-ai/glm-5.2,maintainability
 anthropic/claude-sonnet-5.5,maintainability
