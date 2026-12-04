@@ -46,8 +46,13 @@ worktree() {                                           # scratch copy at $1; rem
   trap 'git -C "$root" worktree remove --force "$wt"; rm -rf "$in"' EXIT
   for d in "${deps[@]}"; do if [ -e "$root/$d" ]; then ln -s "$root/$d" "$wt/$d"; fi; done; }
 
+inputs=.smrt-in                                       # the run's inputs, inside the worktree
 opencode_run() {                                       # $1 = the prompt; attaches ${files[@]}
-  local attach=(); for f in "${files[@]}"; do attach+=(--file "$f"); done
+  # Copied into the worktree, not attached from $out: an attachment longer than a read is
+  # truncated, and the lens pages through the rest with read, which can't leave the worktree
+  # (external_directory: deny). changed_files ignores this folder.
+  local attach=(); mkdir -p "$wt/$inputs"
+  for f in "${files[@]}"; do cp "$f" "$wt/$inputs/"; attach+=(--file "$wt/$inputs/$(basename "$f")"); done
   # The prompt goes before --file: --file takes several values, so a prompt after it is read
   # as one more file ("File not found: <prompt>").
   # The OpenRouter key goes to OpenCode alone, and never through argv. No GitHub token in its
@@ -60,10 +65,13 @@ opencode_run() {                                       # $1 = the prompt; attach
   (cd "$wt" && export OPENROUTER_API_KEY="$key" && exec env "${no_creds[@]}" \
     OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1 \
     opencode run --format json --agent "$agent" -m "openrouter/$model" "$1" "${attach[@]}") \
-    > "$(raw)" || { log "opencode exited $?; see $(basename "$(raw)")"; exit 1; }; }
+    > "$(raw)" || { local rc=$? why                   # an API refusal says why, e.g. a data policy
+    why=$(jq -rR 'fromjson? | select(.type? == "error") | .error.data.message // .error.name // empty
+          | gsub("\\s+"; " ")' "$(raw)" | head -1 | cut -c1-400)
+    log "opencode exited $rc${why:+: $why}; see $(basename "$(raw)")"; exit 1; }; }
 
 changed_files() {                                      # everything the run changed, new files included
-  git -C "$wt" add -A -- . "${deps[@]/#/:!}"           # dep symlinks excluded: node_modules/ in
+  git -C "$wt" add -A -- . "${deps[@]/#/:!}" ":!$inputs"  # dep symlinks excluded: node_modules/ in
   git -C "$wt" diff --cached --name-only; }            # .gitignore doesn't match a symlink
 
 collect() {                                            # the model's JSON objects -> $found
