@@ -5,7 +5,9 @@
     "context": ".."
   },
   "workspaceFolder": "/workspaces/smrt-review",
-  "remoteUser": "vscode",
+  // vscode, or root on Docker Desktop for Linux, where only container root can write your files
+  // (and it is you on the host, not root). initializeCommand checks this; see PLAN.md, Where it runs.
+  "remoteUser": "${localEnv:DEVCONTAINER_USER:vscode}",
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {
       "username": "vscode",
@@ -27,7 +29,7 @@
   // private key never comes in.
   // secrets/ holds the OpenRouter key (scripts/host/setup.sh writes it); only the runner reads
   // it, and hands it to OpenCode alone.
-  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/smrt-review/tokens/${localWorkspaceFolderBasename}\" \"${localEnv:HOME}/.config/smrt-review/secrets\"",
+  "initializeCommand": "bash .devcontainer/scripts/initialize/check_host.sh \"${localWorkspaceFolderBasename}\"",
   "mounts": [
     "source=smrt-review-gh-config,target=/home/vscode/.config/gh,type=volume",
     "source=smrt-review-claude-config,target=/home/vscode/.claude,type=volume",
@@ -36,7 +38,10 @@
   ],
   // SMRT_COAUTHOR: you, as "Name <email>", for the Co-authored-by line on smrt-test's commits.
   // No OPENROUTER_API_KEY here on purpose: see secrets/ above.
+  // HOME stays /home/vscode when running as root, so the mounts above and OpenCode's agents are
+  // found either way.
   "containerEnv": {
+    "HOME": "/home/vscode",
     "SMRT_TEST_CMD": "pixi run pytest",
     "SMRT_COAUTHOR": "${localEnv:SMRT_COAUTHOR}"
   },
