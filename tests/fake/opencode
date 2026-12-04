@@ -15,5 +15,18 @@ case ${FAKE_OPENCODE:-finding} in
   clean)   emit '{"no_findings": true, "note": "checked a.py"}' ;;
   writes)  echo junk > stray.txt; emit '{"no_findings": true, "note": "n"}' ;;
   prose)   emit "Looks good to me!" ;;
+  wrapped) emit 'I have enough context.
+{ a stray brace in prose, never closed
+Final findings:
+
+{"message": "m2",
+ "location": {"path": "a.py", "range": {"start": {"line": 1}}},
+ "priority": "low",
+ "related_locations": [
+  {"message": "r", "location": {"path": "a.py", "range": {"start": {"line": 1}}}}
+ ]}
+{ another stray brace
+{"message": "m3", "location": {"path": "a.py", "range": {"start": {"line": 1}}}, "priority": "low"}
+Done.' ;;
 esac
 echo '{"type":"step_finish","part":{"type":"step-finish","cost":0.01,"tokens":{"input":10,"output":5,"cache":{"read":2}}}}'

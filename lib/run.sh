@@ -60,9 +60,19 @@ changed_files() {                                      # everything the run chan
   git -C "$wt" add -A -- . "${deps[@]/#/:!}"           # dep symlinks excluded: node_modules/ in
   git -C "$wt" diff --cached --name-only; }            # .gitignore doesn't match a symlink
 
-collect() {                                            # the model's JSON lines -> $found
+collect() {                                            # the model's JSON objects -> $found
+  # One per line, as the contract asks. Models also copy the contract's wrapped example, so an
+  # object may run over several lines: it starts at a line beginning with "{" and ends where the
+  # lines so far parse. Prose around them is dropped.
   found=$(jq -rR 'fromjson? | .part? // empty | select(.type? == "text") | .text // empty' "$(raw)" \
-          | jq -cR 'fromjson? | objects')
+          | jq -cnR 'reduce inputs as $l ({buf: null, out: []};
+              ($l | try fromjson catch null) as $one | ($l | test("^\\{")) as $starts
+              | if ($one | type) == "object" and (.buf == null or $starts)
+                then .out += [$one] | .buf = null
+              elif $starts then .buf = $l
+              elif .buf then .buf += "\n" + $l | (.buf | try fromjson catch null) as $o
+                | if ($o | type) == "object" then .out += [$o] | .buf = null else . end
+              else . end) | .out[]')
   [ -n "$found" ] || { log "no parseable JSON in model output; see $(basename "$(raw)")"; exit 1; }; }
 
 append() {                                             # stamp $found (plus $1, a JSON object) into the JSONL

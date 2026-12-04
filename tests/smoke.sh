@@ -69,6 +69,12 @@ jq -se 'any(.[]; .error and (.error | test("no parseable JSON")) and .usage.cost
   fail "prose-only output not recorded with usage"
 pass "prose-only output is an error record, with its usage"
 
+FAKE_OPENCODE=wrapped smrt-review qwen/qwen-4 maintainability 7 2>/dev/null || fail "wrapped JSON should parse"
+jq -se 'map(select(.model == "qwen-4")) | map(.message) == ["m2", "m3"]
+  and (.[0].related_locations | length) == 1' "$jsonl" >/dev/null ||
+  fail "findings wrapped over several lines or after stray braces not collected exactly"
+pass "a finding wrapped over several lines is collected, its nested objects and stray braces aren't"
+
 OPENROUTER_API_KEY=sk-or-env FAKE_EXPECT_KEY=sk-or-env FAKE_OPENCODE=clean \
   smrt-review google/gemma-4 maintainability 7 2>/dev/null || fail "env key should win over the file"
 pass "the OpenRouter key comes from the file, and OPENROUTER_API_KEY overrides it (CI)"
