@@ -38,6 +38,7 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 
 | Path | What it is |
 | --- | --- |
+| `QUICKSTART.md` | Using it: setup, running a review, headless use, how OpenCode, OpenRouter and the vendored prompts fit, writing a lens |
 | `bin/smrt-review` | Per-PR setup, then one `lib/review.sh` per row (a direct call or a manifest) |
 | `lib/run.sh` | Shared by every command: run key and idempotency, error records, usage, scratch worktree, the OpenCode call, the outcome check, stamping lines |
 | `lib/review.sh` | One read-only review run |
