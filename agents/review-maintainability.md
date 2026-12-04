@@ -1,5 +1,5 @@
 ---
-description: Maintainability review lens (upstream pr-review-toolkit code-reviewer). Read-only; may run existing tests.
+description: Maintainability review lens (upstream pr-review-toolkit code-reviewer). Read-only; may run existing tests (not in the read-only build).
 permission:
   edit: deny
   webfetch: deny
@@ -8,10 +8,10 @@ permission:
   external_directory: deny  # attachments come in through --file, not tool reads
   bash:
     "*": deny               # no curl, no writes through the shell
-    "pytest *": allow
-    "python -m pytest *": allow
-    "pixi run pytest *": allow
-    "uv run pytest *": allow
+    "pytest *": allow  # runs tests
+    "python -m pytest *": allow  # runs tests
+    "pixi run pytest *": allow  # runs tests
+    "uv run pytest *": allow  # runs tests
     "git diff *": allow
     "git log *": allow
     "git show *": allow
