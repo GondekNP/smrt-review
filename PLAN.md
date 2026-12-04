@@ -7,7 +7,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 | Phase | State |
 | --- | --- |
 | 1. One lens, one model, findings only | **Built; pipeline works end to end.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
-| 1b. Standalone: a pure clone in a container | Designed below; nothing built |
+| 1b. Standalone: a pure clone in a container | **Built and run on a real PR.** `scripts/host/review.sh`, `image/`, the read-only lens build. No smoke test of the container path yet |
 | 2. The Neovim loop | Designed below; nothing built |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
@@ -17,7 +17,18 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 **The re-run** (2026-12-04, same PR, same head `31e0a6a`, after rebuilding the dev container to pick up the fixes above): clean run, no error record. The lens reported `no_findings` with a one-sentence note matching files actually in the PR's diff — a valid, well-formed outcome under the contract, though with nothing to judge for correctness this time. Cost $0.055, bringing the PR's running total to $0.135. The pipeline — tokens, clone, setup, the model call, parsing, stamping — now works end to end without manual fixing.
 
-**Next:** a run that turns up findings, to check they're worth reading and that the repro hints work in the debugger — the real bar for calling phase 1 done. Then phase 1b, so reviews don't need a dev container.
+**First standalone grid** (2026-12-04, same PR and head, `manifests/spread.csv`, after two fixes found by a first attempt: no working search in the image, and long attachments unreadable past the first page):
+
+| Model | Result | Cost | Tool calls |
+| --- | --- | --- | --- |
+| `minimax/minimax-m3.1-flash` | 4 high findings | $0.030 | 50 |
+| `deepseek/deepseek-v4.1-flash` | no findings | $0.105 | 64 |
+| `z-ai/glm-5.2` | no findings | $0.079 | 18 |
+| `anthropic/claude-sonnet-5.5` | no findings | $0.112 | 3 |
+
+MiniMax's four, spot-checked against the code: `docs/ENDPOINTS.md` not updated for the new options and endpoint (confirmed); provider keys declared twice, with `PROVIDER_KEYS[...]` raising `KeyError` (a 500) on a mismatch (confirmed); the validator loading provider config from disk (structure confirmed); the "Processing choices" note listing nodata as kept under a custom mask (the listing confirmed; that nodata is always dropped regardless, not checked). The cheapest model did the most useful work. Sonnet read one file and stopped, so how thoroughly a lens explores is now the open question, not whether the pipeline works. Both grids together cost $0.70. Gemini 3.8 Flash was refused by the account's OpenRouter data policy (ZDR), so MiniMax replaced it.
+
+**Next:** phase 3's consensus and verify, which this grid already argues for (one model finds four things the others call minor or miss), and a look at how much each lens explores (Sonnet's three tool calls).
 
 ## Goal and principles
 
@@ -49,6 +60,9 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `prompts/review-contract.md` | The output contract every review lens shares |
 | `vendor/claude-plugins-official` | Upstream prompts, a shallow submodule pinned at `e599fbc` (Apache-2.0) |
 | `scripts/build_agents.sh` | Expands `@include` and writes the agents into OpenCode's agent folder |
+| `scripts/host/review.sh` | Runs on the host: the standalone mode (mint a read token, run the image, unpack the results) |
+| `image/` | The standalone image: `Dockerfile` and `entrypoint.sh` |
+| `scripts/install.sh`, `scripts/install_opencode.sh` | Install smrt-review and the pinned OpenCode, for the dev container and the image |
 | `scripts/host/setup.sh` | Runs on the host: stores and checks your OpenRouter key, checks each App's config |
 | `scripts/host/mint_token.sh` | Runs on the host: mints one App's tokens for one repo, signing with a key file or a YubiKey |
 | `manifests/` | Reusable run lists (`quick.csv`) |
@@ -110,7 +124,7 @@ Each wrapper in `agents/` holds only our parts: the permissions, a few lens-spec
 
 `scripts/build_agents.sh` does the expansion at install time and strips the upstream Claude Code frontmatter. It's needed because OpenCode 1.18.28 expands `{file:...}` only in `opencode.json`, not in agent files (checked with `opencode debug agent`). Re-run it after editing a wrapper or moving the submodule.
 
-Permissions, for every review lens: deny `edit`, `webfetch`, `task`, `skill` and `external_directory`. Shell is denied except the test runner (`pytest`, `python -m pytest`, `pixi run pytest`, `uv run pytest`) and `git diff`/`log`/`show`. Anything not listed falls through to OpenCode's `"*": allow`, which is why `task` (subagents get their own, wider permissions) and `skill` are denied explicitly. `opencode run` rejects every `ask` prompt unless given `--auto`, and the runner never passes it. A built agent's resolved rules can be checked with `opencode debug agent <name>`.
+Permissions, for every review lens: deny `edit`, `webfetch`, `task`, `skill` and `external_directory`. Shell is denied except the test runner (`pytest`, `python -m pytest`, `pixi run pytest`, `uv run pytest`) and `git diff`/`log`/`show`. Anything not listed falls through to OpenCode's `"*": allow`, which is why `task` (subagents get their own, wider permissions) and `skill` are denied explicitly. `opencode run` rejects every `ask` prompt unless given `--auto`, and the runner never passes it. A built agent's resolved rules can be checked with `opencode debug agent <name>`. The agent's rules are appended after OpenCode's base rules and the last match wins, so a broad rule (`"*": deny`) goes before its exceptions. Rules that run the repo's code are tagged `# runs tests`; the standalone image's build (`--read-only`) drops them.
 
 ### The runner
 
@@ -151,7 +165,7 @@ Three layers: the permissions, the scratch worktree, and the outcome check. The 
 
 In the repo's dev container: from a VS Code terminal, or `devcontainer exec --workspace-folder . smrt-review …`. That gives the model the real test dependencies, and repro paths that work in the debugger. Credentials are files in the container, not anything VS Code forwards, so scripts and headless use work the same.
 
-Other repos' dev containers install smrt-review with an `on_build` script. It runs as the container user, or `chown`s afterwards, since the agent folder is per user. It clones a pinned tag with submodules, links `bin/smrt-*` onto the `PATH`, runs `scripts/build_agents.sh`, and sets `SMRT_TEST_CMD`. `devcontainer.json` mounts the token folder. This repo's own container does the same in `postCreateCommand`.
+Other repos' dev containers install smrt-review with an `on_build` script. It runs as the container user, or `chown`s afterwards, since the agent folder is per user. It clones a pinned tag with submodules, runs `scripts/install_opencode.sh` and `scripts/install.sh` (which links `bin/smrt-*` onto the `PATH` and builds the lenses), and sets `SMRT_TEST_CMD`. `devcontainer.json` mounts the token folder. This repo's own container does the same in `postCreateCommand`.
 
 **The OpenRouter key** is a file on the host, `~/.config/smrt-review/secrets/openrouter.key` (mode 600), written once by `scripts/host/setup.sh`. Every repo's dev container mounts `secrets/` read-only. The App's private key sits one folder up, so it never comes in. The key is in no container's environment. The runner reads it per run (`need_key`, before any model call) and exports it to the OpenCode process alone, so terminals, Claude Code and `smrt-test`'s own test run never see it. The model's process has it, as it must, and so do the commands it runs. If `OPENROUTER_API_KEY` is set, it wins over the file; that's the path for CI. Use a dedicated key with a spend cap.
 
@@ -175,11 +189,11 @@ The runner doesn't depend on VS Code or the dev container: it needs `opencode`, 
 | Writes on your machine | `smrt-design/reviews/` in your checkout | nothing directly; the host command unpacks the results |
 | For | our repos, `smrt-test`, the Neovim loop, repro hints that work in the debugger | any repo the App is on, quick grids, CI, people without dev containers |
 
-**The standalone mode.** One host command, `scripts/host/review.sh owner/repo PR [manifest] [--out DIR]`:
+**The standalone mode.** One host command, `scripts/host/review.sh [--out DIR] owner/repo PR <manifest.csv | model lens>`:
 
 1. mints the App's read token (as `mint_token.sh` does; `--app` as usual);
 2. runs `docker run --rm -i` on the pinned image with **no mounts**. The read token, the OpenRouter key and the existing `pr-<N>.jsonl` (for idempotency) go in on stdin, into a tmpfs;
-3. inside, the entrypoint clones the repo as the App: a shallow clone covering the PR's base and head, full objects (lazy fetches would need a credential the model's process doesn't have). Then it runs `smrt-review` as usual;
+3. inside, the entrypoint (`image/entrypoint.sh`) makes an empty repo with GitHub as `origin`, and `smrt-review` runs as usual: its setup fetches the PR head as the App, with its full history and every object (no partial clone: lazy fetches would need a credential the model's process doesn't have). Shallower fetches are a later optimisation;
 4. the container writes its reviews folder to stdout as a tar (progress on stderr), and the host unpacks it into `--out`, by default `./smrt-design/reviews` if run inside a checkout of that repo, else `./smrt-reviews/<owner>-<repo>`. JSONL, `runs.csv` and raw output all come back.
 
 Hardening costs nothing, since nothing in the container needs to be writable except its tmpfs: `--read-only`, `--tmpfs /work`, `--cap-drop ALL`, `--security-opt no-new-privileges`, a non-root user. No PR code runs, so what's left is prompt injection with nothing to execute but `git` reads; network egress (GitHub, OpenRouter) isn't restricted. No secret or repo mounts also means no Docker Desktop file sharing, no uid mapping, and the same behaviour on Docker Desktop, native Engine, Podman and CI.
@@ -187,11 +201,11 @@ Hardening costs nothing, since nothing in the container needs to be writable exc
 **Shared, not duplicated:**
 
 - **One runner.** `bin/` and `lib/` run unchanged in both modes. Changes: the output folder becomes `SMRT_OUT` (default `$root/smrt-design/reviews`); tokens and key already come from `SMRT_TOKEN_DIR` and `SMRT_SECRETS_DIR`.
-- **One install script,** `scripts/install.sh`: pins and installs OpenCode, links `bin/`, builds the lenses. This repo's dev container, other repos' dev containers and the image all call it.
-- **One lens set, two builds.** `build_agents.sh --read-only` drops test-running rules (the `bash` allows for `SMRT_TEST_CMD`'s forms) and swaps the contract's "run it if you can" for `test_idea` only. Same files, no second copy of any lens.
-- **One image,** published to GHCR from this repo, tagged with the smrt-review version. CI can use it instead of `devcontainers/ci` for read-only reviews.
+- **One install script,** `scripts/install.sh [--read-only]`: links `bin/` and builds the lenses. OpenCode comes from `scripts/install_opencode.sh` at the version in `scripts/opencode.version`. This repo's dev container and the image both use them; other repos' dev containers will too.
+- **One lens set, two builds.** `build_agents.sh --read-only` drops every frontmatter line tagged `# runs tests`. The contract says to run a test "if your permissions allow", which reads right in both builds. Same files, no second copy of any lens.
+- **One image,** `image/Dockerfile`, built locally for now (`docker build -t smrt-review -f image/Dockerfile .`). Later: published to GHCR, tagged with the smrt-review version, and used by CI instead of `devcontainers/ci` for read-only reviews. OpenCode writes into its config folder on start, so the image runs it once at build time and the entrypoint copies the config into the tmpfs.
 
-**Build order:** install script and `--read-only` build; `SMRT_OUT`; Dockerfile and entrypoint; host command; a smoke test of the container path with the fakes (needs Docker, so separate from `tests/smoke.sh`).
+**Not built yet:** a smoke test of the container path with the fakes (it needs Docker, so it would sit apart from `tests/smoke.sh`); publishing the image; a shallower fetch.
 
 **Not doing, for now: a container with your checkout bind-mounted.** Read-write, the container could write `.git` (a planted hook runs on your host at your next `git` command), and on Docker Desktop for Linux it needs container root. Read-only with a `git clone --shared` inside is workable, but it's a security-posture choice (what the container may read of your disk, Docker Desktop file sharing) to make deliberately, later.
 

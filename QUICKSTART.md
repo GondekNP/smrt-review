@@ -1,164 +1,62 @@
 # smrt-review quickstart
 
-smrt-review runs AI code reviews of a GitHub pull request, one review per model and **lens** (a review focus, such as maintainability). Each run is an [OpenCode](https://opencode.ai) agent calling a model through [OpenRouter](https://openrouter.ai), inside the repo's dev container. Findings land as JSON lines in `smrt-design/reviews/pr-<N>.jsonl`. Nothing is posted to GitHub.
+smrt-review asks several AI models to review a GitHub pull request, each through a **lens** (a review focus, such as maintainability), and collects what they find. Nothing is posted to GitHub. [PLAN.md](PLAN.md) has the design and the roadmap.
 
-This page covers using it and how it fits together. [PLAN.md](PLAN.md) has the design, the reasons and the roadmap.
+## What it uses, and for what
+
+- **[OpenRouter](https://openrouter.ai)**: one key and one bill for every model. A model is named by its OpenRouter ID, such as `z-ai/glm-5.2` or `anthropic/claude-sonnet-5.5`.
+- **[OpenCode](https://opencode.ai)**: runs each review as an agent that can read the code. A lens is an OpenCode agent, and its permissions decide what it may do: read the code, never edit it, and run tests only where allowed.
+- **[Claude Code's pr-review-toolkit](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pr-review-toolkit)**, vendored as a submodule: the review prompts the lenses are built on.
+- **A GitHub App** (`DSE OpenCode`): how smrt-review reads GitHub, with short-lived tokens, never your own login.
+- **Docker**: every review runs in a container, either the repo's dev container or a standalone, locked-down one.
 
 ## One-time setup, on the host
 
-1. **The GitHub App.** smrt-review reaches GitHub as the `DSE OpenCode` App, never as you. Ask an org owner for the App's ID and a private key for yourself. Put the key somewhere private (mode 600), *not* under `~/.config/smrt-review/secrets/`, and write `~/.config/smrt-review/apps/opencode.env`:
+1. **The App key.** Ask an org owner for the App's ID and a private key. Keep the key private (mode 600) and write `~/.config/smrt-review/apps/opencode.env`:
    ```sh
    SMRT_APP_ID=6034197
-   SMRT_APP_KEY=$HOME/.config/smrt-review/app.pem
+   SMRT_APP_KEY=$HOME/.config/smrt-review/app.pem    # or SMRT_APP_SIGN_CMD, for a key on a YubiKey
    ```
-   A key on a YubiKey works too (`SMRT_APP_SIGN_CMD`; see `scripts/host/mint_token.sh`).
-2. **OpenRouter.** Create a key with a spend limit on openrouter.ai, then run `scripts/host/setup.sh`. It stores the key in `~/.config/smrt-review/secrets/openrouter.key`, checks it, and checks your App config.
-3. **Docker Desktop.** Under Settings > Resources > File sharing, add `~/.config/smrt-review/tokens` and `~/.config/smrt-review/secrets`, not their parent folder, which holds the App key. `setup.sh` warns if they're missing. The container runs as root by default, which on Docker Desktop is you on the host. On native Docker Engine on Linux, set `DEVCONTAINER_USER=vscode` in your environment instead; the build tells you if you need to.
+2. **The OpenRouter key.** Create one with a spend limit, then run `scripts/host/setup.sh`. It stores the key and checks your setup.
+3. **For the dev container, on Docker Desktop:** share `~/.config/smrt-review/tokens` and `~/.config/smrt-review/secrets` under Settings > Resources > File sharing. `setup.sh` tells you if they're missing.
 
 ## Reviewing a PR
 
-1. **Mint tokens** on the host, from the checkout, within the hour before you start. They are read and write tokens for that one repo, valid for an hour:
-   ```sh
-   scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend
-   ```
-2. **Open the repo in its dev container.** Post-create links `smrt-review` onto the `PATH` and builds the lenses.
-3. **Run**, from inside the repo the PR belongs to:
-   ```sh
-   smrt-review z-ai/glm-5.2 maintainability 51          # one model, one lens
-   smrt-review --manifest manifests/quick.csv 51        # one run per row of model,lens
-   ```
-   Your checkout isn't touched. The PR head is fetched to `refs/smrt/pr-51`, and each run works in a scratch worktree that's removed afterwards. A summary prints at the end: one line per finding (`priority path:line message`), `clean` for runs with nothing to report, `error` for failures.
-4. **Read the findings:**
-   ```sh
-   jq -c 'select(.location) | {priority, at: "\(.location.path):\(.location.range.start.line)", message}' smrt-design/reviews/pr-51.jsonl
-   jq -s 'map(.usage.cost // 0) | add' smrt-design/reviews/pr-51.jsonl     # what the PR has cost so far
-   ```
-
-**Re-running is safe.** A run is `<lens>-<model>-<head sha>`. If it already succeeded at this head, it's skipped. If it failed, it runs again. When the PR gets new commits, everything runs again against the new head. A run costs roughly $0.03–0.10, depending on the model and the PR.
-
-### This repo's own container
-
-This repo has no PRs to review, so clone the target repo as the App into a scratch folder and run from there:
-
+**Standalone (simplest).** It needs only Docker. Build the image once, from this repo:
 ```sh
-. /workspaces/smrt-review/lib/bot.sh
-bot_git read clone https://x-access-token@github.com/SchmidtDSE/fire-recovery-backend /tmp/frb
-cd /tmp/frb && smrt-review --manifest /workspaces/smrt-review/manifests/quick.csv 51
+docker build -t smrt-review -f image/Dockerfile .
 ```
-
-### Headless, from the host
-
-There's no need for a VS Code terminal. While the container is running, `docker exec` into it:
-
+Then:
 ```sh
-c=$(docker ps -q --filter label=devcontainer.local_folder="$PWD")
-docker exec -u root -w /tmp/frb "$c" smrt-review --manifest /workspaces/smrt-review/manifests/quick.csv 51
+scripts/host/review.sh SchmidtDSE/fire-recovery-backend 51 z-ai/glm-5.2 maintainability   # one model, one lens
+scripts/host/review.sh SchmidtDSE/fire-recovery-backend 51 manifests/spread.csv           # several (a manifest)
 ```
+The container clones the PR fresh, reads the code but never runs it, and has no access to your files. Each run takes a few minutes.
 
-Pass `-u root` (or whichever user the container runs as): `docker exec` otherwise uses the image's default user, `vscode`, which can't write your files on Docker Desktop for Linux. Mint tokens first, as usual. Starting the container without VS Code needs the devcontainer CLI (`devcontainer up --workspace-folder .`). Planned, not built: a standalone mode with no dev container at all, where one host command runs the review in a hardened container on a fresh clone from GitHub (PLAN.md, "Two ways to run").
-
-## How the pieces fit
-
-```
-smrt-review ─┬─ fetches the PR as the App (read token)          lib/bot.sh
-             ├─ per manifest row: scratch worktree at the PR head
-             ├─ opencode run --agent review-<lens> -m openrouter/<model>  "<prompt>" --file <diff> --file <pr.json>
-             ├─ fails the run if the lens changed any file
-             └─ parses the JSON lines, stamps them (run, model, sha, usage), appends to pr-<N>.jsonl
-```
-
-### OpenRouter: the models
-
-The model argument is an OpenRouter model ID, as on openrouter.ai/models (`z-ai/glm-5.2`, `anthropic/claude-sonnet-5.5`, `qwen/qwen3-coder`...). OpenCode is called with `-m openrouter/<id>`, so any model OpenRouter serves works, with one key and one bill. Cost and tokens come from OpenCode's step-finish events and are recorded on each run (`usage`). The key is read from the secrets file at run time and given to the OpenCode process alone: not to your terminal, not to Claude Code. `OPENROUTER_API_KEY`, if set, wins (for CI).
-
-### OpenCode: lenses are agents
-
-A lens is an OpenCode agent named `review-<lens>`. Its source is `agents/review-<lens>.md` in this repo. `scripts/build_agents.sh` (run by post-create) assembles each one into `~/.config/opencode/agent/`, which is where OpenCode looks for global agents. The build replaces each `@include <path>` line with that file, minus its frontmatter, because OpenCode 1.18 doesn't expand includes in agent files itself.
-
-An agent file is YAML frontmatter plus a markdown body:
-
-- **The body is the agent's system prompt.** The model comes from `-m` on the command line, so lenses don't set one.
-- **`permission` in the frontmatter** decides which tools the agent may use, and how:
-  ```yaml
-  permission:
-    edit: deny                 # write, edit, patch
-    webfetch: deny
-    task: deny                 # subagents, which bring their own, wider permissions
-    skill: deny
-    external_directory: deny   # files outside the worktree
-    bash:
-      "*": deny                # then the exceptions, after it:
-      "pytest *": allow
-      "git diff *": allow
-  ```
-
-**How the rules combine** (OpenCode 1.18.28): OpenCode starts every agent from a base list that begins with `*: allow`. It appends the agent's rules after the base list, and **the last matching rule wins**. So anything a lens doesn't deny is allowed, which is why the lens denies tools explicitly, and why a broad rule (`"*": deny`) goes before its exceptions. `ask` can't be answered in a headless `opencode run`, so it amounts to deny; say `deny`. Reading files is allowed (`read`), and the lens is expected to read the code. To see what an agent ends up with, run:
+**In the repo's dev container.** Use this when you want lenses to run the repo's tests too. Mint tokens on the host, valid for an hour, then run inside the container:
 ```sh
-opencode debug agent review-maintainability
+scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend      # on the host
+smrt-review --manifest manifests/quick.csv 51                     # in the container
 ```
 
-**The PR can't change these rules.** The worktree is the PR's own code, and OpenCode normally loads project config from the working folder. A PR could ship `.opencode/agent/review-maintainability.md` and replace the lens's prompt and permissions. The runner sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so OpenCode ignores the PR's `opencode.json` and `.opencode/`. It also sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, so your Claude Code's `CLAUDE.md` and skills (in the same container) stay out of the lens.
+Either way, a summary prints at the end: each finding with its file and line, `clean` for a model that found nothing, `error` for a run that failed. Re-running is safe: runs already done at the PR's current commit are skipped, and failed ones are retried. A run costs a few cents to a few tens of cents, depending on the model.
 
-**It isn't a sandbox.** A lens allowed to run `pytest` runs the PR's code, as the container user, with the OpenRouter key in its environment. No GitHub token is there, and the run fails if any file changed. PLAN.md, "What read-only does and doesn't guarantee", covers the rest.
+**Manifests** are CSV files of `model,lens` rows, such as `manifests/spread.csv`, which runs four models from cheap to strong.
 
-### The vendored Claude Code plugins
+## The results
 
-`vendor/claude-plugins-official` is a git submodule of [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official). Its `pr-review-toolkit` plugin has six review prompts, written as Claude Code subagents:
+For now, each run writes its findings as JSON lines to `smrt-design/reviews/pr-<N>.jsonl`, in the repo's checkout if you ran from one. Each finding has a location, a priority, the reasoning, related code and how to reproduce it, plus which model found it and what the run cost. Later work will make these comfortable to review: merging what several models agree on, and walking through findings next to the code in your editor.
 
-| Prompt | Used by |
-| --- | --- |
-| `code-reviewer.md` | the `maintainability` lens |
-| `silent-failure-hunter.md`, `pr-test-analyzer.md`, `type-design-analyzer.md`, `comment-analyzer.md`, `code-simplifier.md` | nothing yet; candidates for lenses |
+## Your own lens
 
-They're used as prompt text only. `@include` drops their frontmatter, where Claude Code's `model` and `tools` settings live, because OpenCode's permissions and `-m` take their place. The lens adds what the upstream prompt doesn't know: `prompts/review-contract.md` (the run's rules and the JSON output format) and a closing paragraph that restates the format. Updating the prompts:
-```sh
-git submodule update --remote vendor/claude-plugins-official
-scripts/build_agents.sh          # then review the diff in the lens output before committing the bump
-```
+Copy `agents/review-maintainability.md` to `agents/review-<name>.md`, and change the lens description and the prompt: write your own, or `@include` another prompt from the vendored toolkit. Keep the permissions block and the `@include prompts/review-contract.md` line, which tells the model what to output. Then run `scripts/build_agents.sh`, and rebuild the standalone image if you use it. PLAN.md, "Lenses", explains the permissions.
 
-## Writing your own lens
-
-1. Create `agents/review-<name>.md`. The file name sets the lens name: `smrt-review <model> <name> <pr>`. The names `verify` and `followup` are reserved; they get extra inputs.
-   ```markdown
-   ---
-   description: Security review lens. Read-only.
-   permission:
-     edit: deny
-     webfetch: deny
-     task: deny
-     skill: deny
-     external_directory: deny
-     bash:
-       "*": deny
-       "git diff *": allow
-       "git log *": allow
-       "git show *": allow
-   ---
-   Your lens for this review is security. <What to look for, and the bar for reporting it.>
-   (Or reuse an upstream prompt: @include vendor/claude-plugins-official/plugins/pr-review-toolkit/agents/silent-failure-hunter.md)
-
-   @include prompts/review-contract.md
-
-   Use `security/<short-slug>` for code.value.
-
-   Your final message is only JSON lines, one object per line, with nothing before or after. If nothing meets the bar, it is the single no_findings line.
-   ```
-2. **Keep the contract include and the closing paragraph.** Without them, models answer in prose and the run fails with "no parseable JSON". Put the format last, because the model follows whatever it read last. Keep any example output on one line, because models copy its shape.
-3. Run `scripts/build_agents.sh`, then `opencode debug agent review-<name>` to check its permissions.
-4. Try it on one PR with one cheap model, then add it to a manifest.
-
-**Personal lenses** you don't want to share: put them on a branch, or write a finished file (no `@include`, contract pasted in) straight into `~/.config/opencode/agent/review-<name>.md` in your container. A file put there by hand is lost when the container is rebuilt.
-
-**Manifests** are CSV files of `model,lens` rows, such as `manifests/quick.csv`. A manifest is how you run a grid of models and lenses against one PR.
-
-## When something fails
+## If something fails
 
 | You see | Do |
 | --- | --- |
-| `no read token` / `the tokens ... expire at` | Mint on the host: `scripts/host/mint_token.sh owner/repo` |
-| `the tokens ... are for the claude App` | Mint with `--app opencode`: smrt-* commits as OpenCode |
-| Container won't start: `bind source path does not exist` | Docker Desktop file sharing (setup, step 3) |
-| post-create: `can't write to .../.git` | The container user doesn't match your Docker; see PLAN.md, "Where it runs" |
-| `error ... no parseable JSON` | The model answered in prose. The raw output is `smrt-design/reviews/pr-<N>.<run>.raw`. Re-run to retry; if it keeps happening, tighten the lens's closing paragraph |
-| `error ... agent not installed` | `scripts/build_agents.sh`, or rebuild the container |
-| `error ... read-only lens changed files` | The lens wrote something. Check its `edit` and `bash` rules |
+| a token is missing or expired | Mint again on the host (`scripts/host/mint_token.sh`); `review.sh` mints for you |
+| the dev container won't start: `bind source path does not exist` | Docker Desktop file sharing (setup, step 3) |
+| `error ... no parseable JSON` | The model answered in prose instead of findings. Re-run; if it keeps happening, try another model |
+| `error ... opencode exited 1: ... data policy` | Your OpenRouter privacy settings exclude that model. Pick another |
+| `error ... agent not installed` | Run `scripts/build_agents.sh`, or rebuild the container |
