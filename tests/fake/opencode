@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fake `opencode run --format json`: emits OpenCode-shaped events. FAKE_OPENCODE selects the case.
+[ "${1:-}" = models ] && exit 0                     # the catalog warm-up in bin/smrt-review
 # Like the real CLI (yargs), --file takes every value up to the next option, prompt included.
 agent=""; while [ $# -gt 0 ]; do case $1 in
   --agent) agent=$2; shift 2 ;;

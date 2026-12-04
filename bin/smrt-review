@@ -39,6 +39,11 @@ bot_gh read api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" | jq -s 'ad
 [ "$(jq -r .headRefOid "$out/pr-$pr.pr.json")" = "$sha" ] ||
   { echo "PR #$pr moved while fetching; run again" >&2; exit 1; }
 
+# OpenCode looks models up in a catalog it downloads (models.dev) when it starts. In a fresh
+# container the first run can start before that finishes and see only the older list built into
+# OpenCode ("Model not found" for a newer model). Fetch it once, first.
+env "${no_creds[@]}" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1 opencode models >/dev/null 2>&1 || true
+
 runs="$out/pr-$pr.runs.csv"                           # what ran at each head, findings or not
 [ -f "$runs" ] || echo "model,lens,sha" > "$runs"
 failed=0
