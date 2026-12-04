@@ -1,0 +1,5 @@
+# Build context for both images (repo root). Neither needs history, results or tests.
+.git
+**/.git
+smrt-design
+tests
