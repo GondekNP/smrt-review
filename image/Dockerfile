@@ -4,8 +4,10 @@
 #   docker build -t smrt-review -f image/Dockerfile .
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
+# ripgrep: OpenCode's grep and glob tools need it, and without a system one OpenCode downloads
+# its own into the data folder, which is on the noexec tmpfs here, so it can't run.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip jq git gh \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip jq git gh ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
 # Everything smrt-review ships lives under /opt/smrt, owned by root and read-only at run time.
