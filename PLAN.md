@@ -7,6 +7,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 | Phase | State |
 | --- | --- |
 | 1. One lens, one model, findings only | **Built; pipeline works end to end.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
+| 1b. Standalone: a pure clone in a container | Designed below; nothing built |
 | 2. The Neovim loop | Designed below; nothing built |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
@@ -16,7 +17,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 **The re-run** (2026-12-04, same PR, same head `31e0a6a`, after rebuilding the dev container to pick up the fixes above): clean run, no error record. The lens reported `no_findings` with a one-sentence note matching files actually in the PR's diff — a valid, well-formed outcome under the contract, though with nothing to judge for correctness this time. Cost $0.055, bringing the PR's running total to $0.135. The pipeline — tokens, clone, setup, the model call, parsing, stamping — now works end to end without manual fixing.
 
-**Next:** a run that turns up findings, to check they're worth reading and that the repro hints work in the debugger — the real bar for calling phase 1 done.
+**Next:** a run that turns up findings, to check they're worth reading and that the repro hints work in the debugger — the real bar for calling phase 1 done. Then phase 1b, so reviews don't need a dev container.
 
 ## Goal and principles
 
@@ -161,6 +162,38 @@ Calling `smrt-review` with no arguments will open a [gum](https://github.com/cha
 ### CI
 
 The same command through [devcontainers/ci](https://github.com/devcontainers/ci). CI stops at findings: it uploads `smrt-design/reviews/` as an artifact, never posts as you, and never runs `smrt-test`. Optionally, reviewdog can turn high and critical findings into check annotations. Run on manual dispatch or a label, on branches in the repo. Never use `pull_request_target`, never run on forks, and never run on every push, since `smrt-test` commits would re-trigger the grid. `OPENROUTER_API_KEY` (read from the environment in CI, instead of the file) and the App key are secrets. [create-github-app-token](https://github.com/actions/create-github-app-token) mints a read-only token into the token folder, and CI never gets a write token. Pull results locally with `gh run download`.
+
+## Two ways to run: in the environment, or a pure clone (phase 1b)
+
+The runner doesn't depend on VS Code or the dev container: it needs `opencode`, `git`, `gh`, `jq`, a git repo to work in, the token files and the built lenses. Two ways to provide them, one runner:
+
+| | **In the environment** (today) | **Standalone: a pure clone** (1b) |
+| --- | --- | --- |
+| Where | the repo's dev container (or any machine with the tools), from your checkout | the `smrt-review` image, from the host: `docker run`, no VS Code |
+| The code | your checkout, in place; the PR head goes to `refs/smrt/pr-<N>` | cloned from GitHub as the App, inside the container |
+| Lenses | may run the repo's tests (`SMRT_TEST_CMD`) | read-only build: read, grep, `git diff/log/show`, never the PR's code; `test_idea` instead of `test` |
+| Writes on your machine | `smrt-design/reviews/` in your checkout | nothing directly; the host command unpacks the results |
+| For | our repos, `smrt-test`, the Neovim loop, repro hints that work in the debugger | any repo the App is on, quick grids, CI, people without dev containers |
+
+**The standalone mode.** One host command, `scripts/host/review.sh owner/repo PR [manifest] [--out DIR]`:
+
+1. mints the App's read token (as `mint_token.sh` does; `--app` as usual);
+2. runs `docker run --rm -i` on the pinned image with **no mounts**. The read token, the OpenRouter key and the existing `pr-<N>.jsonl` (for idempotency) go in on stdin, into a tmpfs;
+3. inside, the entrypoint clones the repo as the App: a shallow clone covering the PR's base and head, full objects (lazy fetches would need a credential the model's process doesn't have). Then it runs `smrt-review` as usual;
+4. the container writes its reviews folder to stdout as a tar (progress on stderr), and the host unpacks it into `--out`, by default `./smrt-design/reviews` if run inside a checkout of that repo, else `./smrt-reviews/<owner>-<repo>`. JSONL, `runs.csv` and raw output all come back.
+
+Hardening costs nothing, since nothing in the container needs to be writable except its tmpfs: `--read-only`, `--tmpfs /work`, `--cap-drop ALL`, `--security-opt no-new-privileges`, a non-root user. No PR code runs, so what's left is prompt injection with nothing to execute but `git` reads; network egress (GitHub, OpenRouter) isn't restricted. No secret or repo mounts also means no Docker Desktop file sharing, no uid mapping, and the same behaviour on Docker Desktop, native Engine, Podman and CI.
+
+**Shared, not duplicated:**
+
+- **One runner.** `bin/` and `lib/` run unchanged in both modes. Changes: the output folder becomes `SMRT_OUT` (default `$root/smrt-design/reviews`); tokens and key already come from `SMRT_TOKEN_DIR` and `SMRT_SECRETS_DIR`.
+- **One install script,** `scripts/install.sh`: pins and installs OpenCode, links `bin/`, builds the lenses. This repo's dev container, other repos' dev containers and the image all call it.
+- **One lens set, two builds.** `build_agents.sh --read-only` drops test-running rules (the `bash` allows for `SMRT_TEST_CMD`'s forms) and swaps the contract's "run it if you can" for `test_idea` only. Same files, no second copy of any lens.
+- **One image,** published to GHCR from this repo, tagged with the smrt-review version. CI can use it instead of `devcontainers/ci` for read-only reviews.
+
+**Build order:** install script and `--read-only` build; `SMRT_OUT`; Dockerfile and entrypoint; host command; a smoke test of the container path with the fakes (needs Docker, so separate from `tests/smoke.sh`).
+
+**Not doing, for now: a container with your checkout bind-mounted.** Read-write, the container could write `.git` (a planted hook runs on your host at your next `git` command), and on Docker Desktop for Linux it needs container root. Read-only with a `git clone --shared` inside is workable, but it's a security-posture choice (what the container may read of your disk, Docker Desktop file sharing) to make deliberately, later.
 
 ## GitHub access: one App per agent tool
 
@@ -332,9 +365,11 @@ What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher p
 - The test command is `SMRT_TEST_CMD`, an env var for now.
 - Review output stays local in v0, excluded via `.git/info/exclude`. A context-only submodule comes later.
 - Comments are posted with octo.nvim, with `gh api` as the fallback.
+- Two ways to run, one runner: in the repo's environment (dev container, may run tests), or standalone, a pure clone from GitHub in a hardened container that never runs the PR's code. No bind-mounted checkout for now.
 
 ## Open questions and known issues
 
+- **A container on your checkout** (bind mount) is deferred: see Two ways to run.
 - **The container user** defaults to root, right for Docker Desktop; native Docker Engine users set `DEVCONTAINER_USER=vscode`. Revisit, including Windows hosts (see Where it runs).
 - **Lessons from the first real run,** fixed but worth keeping in mind:
   - OpenCode's `--file` takes several values, so the prompt goes before it. The fake OpenCode now parses `--file` the same way; a fake that skips arguments agrees with bugs.

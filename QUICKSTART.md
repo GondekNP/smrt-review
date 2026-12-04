@@ -55,7 +55,7 @@ c=$(docker ps -q --filter label=devcontainer.local_folder="$PWD")
 docker exec -u root -w /tmp/frb "$c" smrt-review --manifest /workspaces/smrt-review/manifests/quick.csv 51
 ```
 
-Pass `-u root` (or whichever user the container runs as): `docker exec` otherwise uses the image's default user, `vscode`, which can't write your files on Docker Desktop for Linux. Mint tokens first, as usual. Starting the container without VS Code needs the devcontainer CLI (`devcontainer up --workspace-folder .`). A one-command host wrapper that mints and runs is planned, not built.
+Pass `-u root` (or whichever user the container runs as): `docker exec` otherwise uses the image's default user, `vscode`, which can't write your files on Docker Desktop for Linux. Mint tokens first, as usual. Starting the container without VS Code needs the devcontainer CLI (`devcontainer up --workspace-folder .`). Planned, not built: a standalone mode with no dev container at all, where one host command runs the review in a hardened container on a fresh clone from GitHub (PLAN.md, "Two ways to run").
 
 ## How the pieces fit
 
