@@ -52,7 +52,13 @@ opencode_run() {                                       # $1 = the prompt; attach
   # as one more file ("File not found: <prompt>").
   # The OpenRouter key goes to OpenCode alone, and never through argv. No GitHub token in its
   # environment, so it can't use one by habit. Not isolation: see below.
+  # The scratch tree is the PR's code, so OpenCode must not load its config: a PR's
+  # .opencode/agent/<our agent>.md replaces our prompt and loosens our permissions (checked on
+  # 1.18.28). OPENCODE_DISABLE_PROJECT_CONFIG skips the project's opencode.json and .opencode/ (and,
+  # per the docs, AGENTS.md; the lens still reads it as data); OPENCODE_DISABLE_CLAUDE_CODE skips
+  # ~/.claude's CLAUDE.md and skills, which belong to your Claude Code, not to this lens.
   (cd "$wt" && export OPENROUTER_API_KEY="$key" && exec env "${no_creds[@]}" \
+    OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1 \
     opencode run --format json --agent "$agent" -m "openrouter/$model" "$1" "${attach[@]}") \
     > "$(raw)" || { log "opencode exited $?; see $(basename "$(raw)")"; exit 1; }; }
 

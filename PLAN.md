@@ -143,7 +143,7 @@ Review lenses never see the JSONL. Consensus only means something if the models 
 
 ### What read-only does and doesn't guarantee
 
-Three layers: the permissions, the scratch worktree, and the outcome check. It isn't a sandbox, because tests a lens runs are the PR's own code, running as the same user. Prompt injection is mitigated, not prevented. The controls are the shell allowlist, a dedicated OpenRouter key with a spend cap, the CI rules below, and a GitHub token that is scoped and short-lived (see GitHub access). For a hard guarantee, run the lens in a second container with the repo mounted read-only (SMRT's mount trick).
+Three layers: the permissions, the scratch worktree, and the outcome check. The permissions are only ours if OpenCode ignores the PR's own config: the scratch tree is the PR's code, and on 1.18.28 a PR's `.opencode/agent/review-maintainability.md` replaces the lens's prompt and merges into its permissions (`bash "*"` back to allow). The runner sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`, and `OPENCODE_DISABLE_CLAUDE_CODE=1` so your Claude Code's `CLAUDE.md` and skills stay out of the lens too; the fake OpenCode fails without them. It isn't a sandbox, because tests a lens runs are the PR's own code, running as the same user. Prompt injection is mitigated, not prevented. The controls are the shell allowlist, a dedicated OpenRouter key with a spend cap, the CI rules below, and a GitHub token that is scoped and short-lived (see GitHub access). For a hard guarantee, run the lens in a second container with the repo mounted read-only (SMRT's mount trick).
 
 ### Where it runs
 
