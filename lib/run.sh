@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/bot.sh"             # bot_token, bot_gh, bot_git, bot_url
 root=$(git rev-parse --show-toplevel)
-out="$root/smrt-design/reviews"; mkdir -p "$out"     # absolute: we cd away below
+out=${SMRT_OUT:-$root/smrt-design/reviews}; mkdir -p "$out"   # absolute: we cd away below
 jsonl="$out/pr-$pr.jsonl"; touch "$jsonl"
 name=${model##*/}                                      # z-ai/glm-5.2 -> glm-5.2
 deps=(node_modules .venv)                              # untracked deps the tests need

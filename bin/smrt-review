@@ -19,10 +19,14 @@ esac
 [ -n "$rows" ] || { echo "nothing to run" >&2; exit 2; }
 
 cd "$(git rev-parse --show-toplevel)"
-out=smrt-design/reviews; mkdir -p "$out"
-exclude=$(git rev-parse --git-path info/exclude)      # v0: reviews stay local and untracked
-mkdir -p "$(dirname "$exclude")"
-grep -qxF "$out/" "$exclude" 2>/dev/null || echo "$out/" >> "$exclude"
+if [ -n "${SMRT_OUT:-}" ]; then                       # elsewhere, e.g. the standalone image's
+  out=$SMRT_OUT; mkdir -p "$out"
+else
+  out=smrt-design/reviews; mkdir -p "$out"
+  exclude=$(git rev-parse --git-path info/exclude)    # v0: reviews stay local and untracked
+  mkdir -p "$(dirname "$exclude")"
+  grep -qxF "$out/" "$exclude" 2>/dev/null || echo "$out/" >> "$exclude"
+fi
 
 # Once per PR, so parallel runs never race on it. All of it as the App, read-only.
 bot_git read fetch -q "$(bot_url origin)" "+refs/pull/$pr/head:refs/smrt/pr-$pr"
