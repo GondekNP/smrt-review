@@ -12,15 +12,9 @@ You are one lens in an automated review of a single pull request, run by a scrip
 
 ### Output
 
-Output ONLY JSON lines: one finding per line, no code fences, no text before or after. Paths are relative to the repository root. Each line has this shape (shown wrapped here; yours must be one line each):
+Output ONLY JSON lines: one finding per line, no code fences, no text before or after. Paths are relative to the repository root. Each line has exactly this shape, all on one line:
 
-{"message": "Two or three sentences: what is wrong and why it matters.",
- "location": {"path": "src/app/orders.py", "range": {"start": {"line": 88}, "end": {"line": 91}}},
- "priority": "high",
- "code": {"value": "<lens>/<short-slug>"},
- "related_locations": [{"message": "Why this place matters", "location": {"path": "src/app/models.py", "range": {"start": {"line": 22}}}}],
- "detail": "The longer explanation, in markdown, including the fix you'd suggest.",
- "repro": {"input": "The edge case that triggers it", "breakpoints": ["src/app/orders.py:88"], "test_idea": "One sentence describing a test that would expose it."}}
+{"message": "Two or three sentences: what is wrong and why it matters.", "location": {"path": "src/app/orders.py", "range": {"start": {"line": 88}, "end": {"line": 91}}}, "priority": "high", "code": {"value": "<lens>/<short-slug>"}, "related_locations": [{"message": "Why this place matters", "location": {"path": "src/app/models.py", "range": {"start": {"line": 22}}}}], "detail": "The longer explanation, in markdown, including the fix you'd suggest.", "repro": {"input": "The edge case that triggers it", "breakpoints": ["src/app/orders.py:88"], "test_idea": "One sentence describing a test that would expose it."}}
 
 `priority` is one of low, medium, high or critical. In `repro`, give `test` (an existing test id, such as `tests/test_orders.py::test_empty_items`) instead of `test_idea` when one exists.
 

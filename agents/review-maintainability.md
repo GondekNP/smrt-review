@@ -23,3 +23,5 @@ Your lens for this review is maintainability. Below is the upstream code-reviewe
 @include prompts/review-contract.md
 
 For this lens: keep the upstream bar and report only issues you'd score 80 or more. Map the score to priority: 91 to 100 is critical, 80 to 90 is high. Use `maintainability/<short-slug>` for code.value.
+
+Your final message is only JSON lines, one object per line, with nothing before or after: no summary, even where the upstream prompt asks for one. If nothing reaches 80, it is the single no_findings line.
