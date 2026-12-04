@@ -5,9 +5,10 @@
     "context": ".."
   },
   "workspaceFolder": "/workspaces/smrt-review",
-  // vscode, or root on Docker Desktop for Linux, where only container root can write your files
-  // (and it is you on the host, not root). initializeCommand checks this; see PLAN.md, Where it runs.
-  "remoteUser": "${localEnv:DEVCONTAINER_USER:vscode}",
+  // root by default: on Docker Desktop for Linux only container root can write your files, and it
+  // is you on the host, not root. On native Docker Engine set DEVCONTAINER_USER=vscode on the host.
+  // initializeCommand checks this; see PLAN.md, Where it runs.
+  "remoteUser": "${localEnv:DEVCONTAINER_USER:root}",
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {
       "username": "vscode",
