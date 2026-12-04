@@ -48,10 +48,12 @@ worktree() {                                           # scratch copy at $1; rem
 
 opencode_run() {                                       # $1 = the prompt; attaches ${files[@]}
   local attach=(); for f in "${files[@]}"; do attach+=(--file "$f"); done
+  # The prompt goes before --file: --file takes several values, so a prompt after it is read
+  # as one more file ("File not found: <prompt>").
   # The OpenRouter key goes to OpenCode alone, and never through argv. No GitHub token in its
   # environment, so it can't use one by habit. Not isolation: see below.
   (cd "$wt" && export OPENROUTER_API_KEY="$key" && exec env "${no_creds[@]}" \
-    opencode run --format json --agent "$agent" -m "openrouter/$model" "${attach[@]}" "$1") \
+    opencode run --format json --agent "$agent" -m "openrouter/$model" "$1" "${attach[@]}") \
     > "$(raw)" || { log "opencode exited $?; see $(basename "$(raw)")"; exit 1; }; }
 
 changed_files() {                                      # everything the run changed, new files included
