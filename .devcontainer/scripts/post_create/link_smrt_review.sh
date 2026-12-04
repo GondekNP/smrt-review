@@ -6,7 +6,15 @@
 set -euo pipefail
 src=$(cd "$(dirname "$0")/../../.." && pwd)
 
-git -C "$src" submodule update --init --depth 1       # the vendored upstream prompts
+# The checkout must be writable by this user. With Docker Desktop on Linux it isn't: your files
+# show up owned by root in here. Say so, instead of failing later on "could not lock config file".
+if [ ! -w "$src/.git" ]; then
+  echo "post-create: $(id -un) can't write to $src/.git (owned by $(stat -c %U "$src/.git") in here)." >&2
+  echo "Docker Desktop on Linux maps your files to root in containers; see PLAN.md, Dev container." >&2
+  exit 1
+fi
+sub=vendor/claude-plugins-official                     # the vendored upstream prompts
+[ -e "$src/$sub/.git" ] || git -C "$src" submodule update --init --depth 1
 mkdir -p "$HOME/.local/bin"
 for f in "$src"/bin/*; do if [ -e "$f" ]; then ln -sf "$f" "$HOME/.local/bin/"; fi; done
 "$src/scripts/build_agents.sh"
