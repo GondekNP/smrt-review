@@ -6,17 +6,27 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 | Phase | State |
 | --- | --- |
-| 1. One lens, one model, findings only | **Built; GitHub side done; first real run pending.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (14 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
+| 1. One lens, one model, findings only | **Built; first real run attempted, re-run pending.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
 | 2. The Neovim loop | Designed below; nothing built |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
 | 5. SMRT reads the reviews | Not started |
 
-**Next:** the first real run, on the demo PR [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51) (public, 26 files, head `31e0a6a`). Already done: the App, its install and the rulesets (see GitHub access), plus `scripts/host/setup.sh` and a real mint.
+**First real run** (2026-12-03, [SchmidtDSE/fire-recovery-backend#51](https://github.com/SchmidtDSE/fire-recovery-backend/pull/51), head `31e0a6a`, `manifests/quick.csv`): tokens, the clone as the App and the per-PR setup worked; all three review attempts ended in error records ($0.080 in all). Causes, all fixed since except the first: the checkout was read-only in the container (Docker Desktop on Linux, see Where it runs), the prompt was read as an attachment, a finding wrapped over several lines wasn't parsed, and the model wrote "no findings" as prose. The one finding recovered met the contract, with real diff lines, but was a false positive.
 
-1. Rebuild the dev container.
+**Next:** the re-run.
+
+1. Rebuild the dev container; post-create must succeed (`smrt-review` on the `PATH`, `~/.config/opencode/agent/review-maintainability.md` present), then `tests/smoke.sh` in the container.
 2. Within the hour before the run, on the host, from this checkout: `scripts/host/mint_token.sh SchmidtDSE/fire-recovery-backend`.
-3. In the container: `git clone https://github.com/SchmidtDSE/fire-recovery-backend /tmp/frb && cd /tmp/frb && smrt-review z-ai/glm-5.2 maintainability 51`. The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow. Expect that on the first run.
+3. In the container, clone as the App and run the manifest (errored runs are retried; done ones are skipped):
+
+   ```sh
+   . /workspaces/smrt-review/lib/bot.sh
+   bot_git read clone https://x-access-token@github.com/SchmidtDSE/fire-recovery-backend /tmp/frb
+   cd /tmp/frb && smrt-review --manifest /workspaces/smrt-review/manifests/quick.csv 51
+   ```
+
+   The container has no pixi environment for that repo, so if the lens runs its tests, pixi installs one in the scratch worktree first, which is slow.
 
 Phase 1 is done when the findings are worth reading and the repro hints work in the debugger.
 
@@ -154,6 +164,8 @@ In the repo's dev container: from a VS Code terminal, or `devcontainer exec --wo
 Other repos' dev containers install smrt-review with an `on_build` script. It runs as the container user, or `chown`s afterwards, since the agent folder is per user. It clones a pinned tag with submodules, links `bin/smrt-*` onto the `PATH`, runs `scripts/build_agents.sh`, and sets `SMRT_TEST_CMD`. `devcontainer.json` mounts the token folder. This repo's own container does the same in `postCreateCommand`.
 
 **The OpenRouter key** is a file on the host, `~/.config/smrt-review/secrets/openrouter.key` (mode 600), written once by `scripts/host/setup.sh`. Every repo's dev container mounts `secrets/` read-only. The App's private key sits one folder up, so it never comes in. The key is in no container's environment. The runner reads it per run (`need_key`, before any model call) and exports it to the OpenCode process alone, so terminals, Claude Code and `smrt-test`'s own test run never see it. The model's process has it, as it must, and so do the commands it runs. If `OPENROUTER_API_KEY` is set, it wins over the file; that's the path for CI. Use a dedicated key with a spend cap.
+
+**Docker Desktop on Linux** runs containers in a VM and maps your host user to root inside them: your files show up owned by uid 0, writes as container root land on the host as you, and the `vscode` user (uid 1000) can only read. So the checkout is read-only to `vscode`, and so are the 600 token and key files. `updateRemoteUserUID` doesn't help: it matches `vscode`'s uid to your host uid (both 1000), but in here your files are uid 0. Docker Desktop on macOS and Windows, and native Docker Engine on Linux, don't have this. Post-create checks the checkout is writable and stops with a clear message if not. Docker Desktop also mounts only folders on its file sharing list (Settings > Resources > File sharing): share `~/.config/smrt-review/tokens` and `secrets`, not their parent, which holds the App key. `scripts/host/setup.sh` checks that.
 
 Calling `smrt-review` with no arguments will open a [gum](https://github.com/charmbracelet/gum) picker (PR, models, lenses, confirm) that writes a manifest and runs it. Without a terminal it refuses. Not built yet; for now it prints usage.
 
@@ -334,6 +346,12 @@ What stays out: Toad and the ACP proxy, the `vault-tools` MCP server, launcher p
 
 ## Open questions and known issues
 
+- **Docker Desktop on Linux:** the container user can't write the checkout or read the tokens (see Where it runs). Fix to be chosen.
+- **Lessons from the first real run,** fixed but worth keeping in mind:
+  - OpenCode's `--file` takes several values, so the prompt goes before it. The fake OpenCode now parses `--file` the same way; a fake that skips arguments agrees with bugs.
+  - Models copy the shape of examples: a wrapped example produced wrapped output. Examples in prompts are one line, and `collect` accepts objects over several lines anyway.
+  - In a lens built from an upstream prompt, the upstream's closing instructions ("confirm with a brief summary") beat a contract that merely says it takes precedence. The wrapper restates the output format last. If prose still comes back, the next step is asking the same OpenCode session once more for only the JSON lines.
+  - A self-reported confidence of 80 doesn't filter much: the one finding was wrong. Consensus and verify (phase 3) are the answer, not a higher bar.
 - **Bug (phase 4):** `smrt-test` with your own words builds the finding id from the text and the current head. Each test commit moves the head, so running the same words again pushes a duplicate test. Proposed fix: drop the head from those ids.
 - **`smrt-implement`:**
   - Scope would be code and tests, and it must never change a test `smrt-test` committed.

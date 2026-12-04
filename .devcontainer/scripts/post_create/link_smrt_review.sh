@@ -10,7 +10,7 @@ src=$(cd "$(dirname "$0")/../../.." && pwd)
 # show up owned by root in here. Say so, instead of failing later on "could not lock config file".
 if [ ! -w "$src/.git" ]; then
   echo "post-create: $(id -un) can't write to $src/.git (owned by $(stat -c %U "$src/.git") in here)." >&2
-  echo "Docker Desktop on Linux maps your files to root in containers; see PLAN.md, Dev container." >&2
+  echo "Docker Desktop on Linux maps your files to root in containers; see PLAN.md, Where it runs." >&2
   exit 1
 fi
 sub=vendor/claude-plugins-official                     # the vendored upstream prompts
