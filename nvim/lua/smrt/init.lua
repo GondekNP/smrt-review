@@ -7,8 +7,9 @@
 --   :FindingDiff         the finding's file against the PR's base, side by side
 --   :FindingsDiff        the whole PR diff
 --   :FindingBreakpoints  the finding's repro breakpoints, set in nvim-dap (or listed)
---   :FindingTest         run the finding's test ($SMRT_TEST_CMD, else the project's pytest)
---   :FindingDebug        the same test under the debugger, stopping at its breakpoints
+--   :FindingTest [test]  run the finding's test, or the one given ($SMRT_TEST_CMD, else the
+--                        project's pytest)
+--   :FindingDebug [test] the same under the debugger, stopping at the finding's breakpoints
 --   :SmrtInfo            what's loaded and what's available here
 --
 -- "The current finding" is the quickfix entry under the cursor in the quickfix window, the
@@ -214,24 +215,26 @@ function M.breakpoints(f)
   return ok
 end
 
-local function test_of(f)
+local function test_of(f, given)          -- given: a test id from the command line
+  if given and given ~= '' then return given end
   local r = f.repro or {}
   if r.test then return r.test end
-  say('no existing test for this finding' .. (r.test_idea and ('. Test idea: ' .. r.test_idea) or ''), WARN)
+  say('no existing test for this finding; name one (:FindingDebug tests/x.py::test_y)'
+    .. (r.test_idea and ('. Test idea: ' .. r.test_idea) or ''), WARN)
 end
 
-function M.test()
+function M.test(given)
   local f = M.current(); if not f then return end
-  local t = test_of(f); if not t then return end
+  local t = test_of(f, given); if not t then return end
   local cmd = vim.env.SMRT_TEST_CMD or (vim.fn.shellescape(M.python()) .. ' -m pytest')
   vim.cmd('botright 15new')
   vim.fn.jobstart(cmd .. ' ' .. vim.fn.shellescape(t), { term = true, cwd = S.root })
   vim.cmd('startinsert')
 end
 
-function M.debug()
+function M.debug(given)
   local f = M.current(); if not f then return end
-  local t = test_of(f); if not t then return end
+  local t = test_of(f, given); if not t then return end
   local ok, dap = pcall(require, 'dap')
   if not ok then return say('nvim-dap is not installed (scripts/install.sh --nvim)', WARN) end
   M.breakpoints(f)
@@ -259,8 +262,8 @@ function M.setup()
   c('FindingDiff', M.diff, {})
   c('FindingsDiff', M.pr_diff, {})
   c('FindingBreakpoints', function() M.breakpoints() end, {})
-  c('FindingTest', M.test, {})
-  c('FindingDebug', M.debug, {})
+  c('FindingTest', function(o) M.test(o.args) end, { nargs = '?' })
+  c('FindingDebug', function(o) M.debug(o.args) end, { nargs = '?' })
   c('SmrtInfo', M.info, {})
 end
 
