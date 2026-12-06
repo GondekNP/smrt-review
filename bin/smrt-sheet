@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# smrt-sheet <pr-N.jsonl>: a PR's findings as a markdown sheet, on stdout. One section per
+# finding, most severe first: what's wrong, where it leads (`path:line — why`, which gF follows
+# in Neovim), the detail, how to reproduce it, and a draft review comment. Only the most recently
+# reviewed head is shown. smrt-nvim's :Findings writes it next to the JSONL as pr-N.md; anyone
+# else can read it with any pager.
+set -euo pipefail
+f=${1:?usage: smrt-sheet <pr-N.jsonl>}
+pr=$(basename "$f" | sed -nE 's/^pr-([0-9]+)\.jsonl$/\1/p')
+jq -rs --arg pr "${pr:-?}" '
+  def rank: {critical: 0, high: 1, medium: 2, low: 3}[.priority // ""] // 4;
+  def at: "\(.path):\(.range.start.line)";
+  (map(select(.sha)) | max_by(.run_at // "") | .sha) as $sha
+  | map(select(.sha == $sha)) as $all
+  | ($all | map(select(.location)) | sort_by(rank, .location.path, .location.range.start.line)) as $f
+  | "# PR \($pr) · \($sha[0:7]) · \($f | length) finding\(if ($f | length) == 1 then "" else "s" end)", "",
+    ($all | group_by(.run) | map(
+       (map(select(.location)) | length) as $n
+       | (last) as $r
+       | "- `\($r.model)` · \($r.lens): "
+         + (if $n > 0 then "\($n) finding\(if $n == 1 then "" else "s" end)"
+            elif $r.no_findings then "nothing found. \($r.note // "")"
+            elif $r.error then "error: \($r.error)"
+            else "?" end)) | .[]),
+    "",
+    ($f | to_entries[] | .key as $i | .value as $x |
+      "---", "",
+      "## \($i + 1). \($x.priority // "?") · \($x.location | at)  [[\($x.id)]]", "",
+      "*\($x.model) · \($x.lens)\(if $x.code.value then " · \($x.code.value)" else "" end)*", "",
+      $x.message, "",
+      (if ($x.related_locations // []) | length > 0 then
+         "**Related**", "", ($x.related_locations[] | "- \(.location | at) — \(.message)"), ""
+       else empty end),
+      (if $x.detail then "**Detail**", "", $x.detail, "" else empty end),
+      (if $x.repro then
+         "**Repro**", "",
+         (if $x.repro.input then "- input: \($x.repro.input)" else empty end),
+         (if ($x.repro.breakpoints // []) | length > 0 then
+            "- breakpoints:", ($x.repro.breakpoints[] | "  - \(.)") else empty end),
+         (if $x.repro.test then "- test: `\($x.repro.test)`"
+          elif $x.repro.test_idea then "- test idea: \($x.repro.test_idea)" else empty end),
+         ""
+       else empty end),
+      "**Draft comment**", "",
+      "> \($x.message | gsub("\n"; "\n> "))", ">",
+      "> Assisted-by: OpenCode:\($x.model) (\($x.lens) lens)", "")
+' "$f"
