@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # tests/nvim.sh: the review UI, headless, on a made-up repo with one finding. Needs smrt-nvim
-# (scripts/install.sh --nvim); no network, no model. Checks the findings list, the sheet, the
-# current finding, the diff against the base, and nvim-dap breakpoints and adapter.
+# (scripts/install.sh --nvim); no network, no model. Checks the findings (as diagnostics, in
+# Trouble, with their tags), the layout, the sheet, the current finding, the diff against the
+# base (diffview), and breakpoints. With a Python that has pytest ($SMRT_PYTHON, or python3),
+# also runs the finding's test with neotest (it fails: the bug is real) and debugs it, stopping
+# at the finding's breakpoint.
 set -euo pipefail
 command -v smrt-nvim >/dev/null || { echo "no smrt-nvim: scripts/install.sh --nvim" >&2; exit 1; }
 t=$(mktemp -d "${TMPDIR:-/tmp}/smrt-nvim.XXXX"); trap 'rm -rf "$t"' EXIT
 cd "$t" && git init -q -b main && git config user.email t@t.invalid && git config user.name t
 printf 'def total(xs):\n    return sum(xs)\n' > calc.py; mkdir tests
 printf 'from calc import total\n\ndef test_total():\n    assert total([1, 2]) == 3\n' > tests/test_calc.py
+printf '[tool.pytest.ini_options]\npythonpath = ["."]\n' > pyproject.toml
 git add -A && git commit -qm base && git checkout -qb feat
 printf 'def total(xs):\n    s = 0\n    for x in xs[1:]:\n        s += x\n    return s\n' > calc.py && git commit -qam feat
 sha=$(git rev-parse HEAD); r=smrt-design/reviews; mkdir -p "$r"
@@ -22,37 +26,93 @@ echo '{"baseRefName": "main"}' > "$r/pr-7.pr.json"
 cat > "$t/check.lua" <<'LUA'
 local smrt, fails = require('smrt'), {}
 local function check(c, m) if not c then table.insert(fails, m) end end
+local function wait(ms, f) return vim.wait(ms, f, 50) end
+local function wins_by_ft(ft)
+  local r = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == ft then table.insert(r, w) end
+  end
+  return r
+end
+vim.o.columns, vim.o.lines = 200, 50
+local code = vim.api.nvim_get_current_win()
 vim.cmd('Findings 7')
 local S = smrt._state()
 check(#S.findings == 1, 'one finding loaded')
-local qf = vim.fn.getqflist()
-check(#qf == 2, 'the finding and its related line in the list, got ' .. #qf)
-check(vim.fn.bufname(qf[1].bufnr):match('calc.py$') and qf[1].lnum == 3, 'first entry at calc.py:3')
-check(qf[2].text:match('↳') ~= nil, 'second entry is the related line')
+-- as diagnostics: the finding at calc.py:3, its related line at tests/test_calc.py:4
+local ds = vim.diagnostic.get(nil, { namespace = smrt.ns })
+check(#ds == 2, 'two diagnostics (finding, related), got ' .. #ds)
+local fd = vim.tbl_filter(function(d) return d.user_data.kind == 'finding' end, ds)[1]
+check(fd and vim.api.nvim_buf_get_name(fd.bufnr):match('calc.py$') and fd.lnum == 2, 'finding diagnostic at calc.py:3')
+check(fd and fd.severity == vim.diagnostic.severity.ERROR, 'high is an error')
+check(fd and fd.user_data.group == '#1 high · calc.py:3 · ⏺ 1 · test · m1', 'tags: ' .. (fd and fd.user_data.group or '?'))
+-- the layout: findings (Trouble) and the detail on the right, files on the left
+check(wait(5000, function() return #wins_by_ft('trouble') == 1 end), 'the findings panel is open')
+check(wait(5000, function() return #wins_by_ft('neo-tree') == 1 end), 'the files panel is open')
+local tw, nw = wins_by_ft('trouble')[1], wins_by_ft('neo-tree')[1]
+if tw and nw then
+  local cc = vim.api.nvim_win_get_position(code)[2]
+  check(vim.api.nvim_win_get_position(nw)[2] < cc, 'files left of the code')
+  check(vim.api.nvim_win_get_position(tw)[2] > cc, 'findings right of the code')
+  local n = 0
+  wait(3000, function()
+    local ls = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(tw), 0, -1, false)
+    n = #vim.tbl_filter(function(l) return l:match('#1 high') or l:match('calc.py:3') or l:match('↳ test_calc.py:4') end, ls)
+    return n >= 3 end)
+  check(n >= 3, 'the findings panel: the finding, its line and its related line')
+end
 local sheet = table.concat(vim.fn.readfile(S.sheet), '\n')
 check(sheet:match('## 1%. high · calc.py:3') ~= nil, 'sheet heading')
 check(sheet:match('tests/test_calc.py:4 — the test') ~= nil, 'sheet related line')
 check(sheet:match('Assisted%-by: OpenCode:m1') ~= nil, 'sheet draft comment')
 check(sheet:match('m2. · maintainability: nothing found') ~= nil, 'sheet lists the clean run')
-vim.cmd('cfirst')
-check(smrt.current() and smrt.current().id:match('%-1$') ~= nil, 'current finding from the list')
+local sw = vim.tbl_filter(function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) == S.sheet end,
+  vim.api.nvim_tabpage_list_wins(0))[1]
+check(sw ~= nil, 'the detail is open')
+check(sw and tw and vim.api.nvim_win_get_position(sw)[2] == vim.api.nvim_win_get_position(tw)[2]
+  and vim.api.nvim_win_get_position(sw)[1] > vim.api.nvim_win_get_position(tw)[1], 'the detail is under the findings')
+-- the current finding: from the code, at its line
+vim.api.nvim_set_current_win(code)
+vim.cmd('edit ' .. S.root .. '/calc.py'); vim.api.nvim_win_set_cursor(0, { 3, 0 })
+check(smrt.current() and smrt.current().id:match('%-1$') ~= nil, 'current finding from the code')
+-- the diff: diffview, base against the checkout
 smrt.diff()
-local diffs, base = 0, false
-for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-  if vim.wo[w].diff then diffs = diffs + 1 end
-  local b = vim.api.nvim_win_get_buf(w)
-  if vim.api.nvim_buf_get_name(b):match('base ') then base = vim.api.nvim_buf_get_lines(b, 1, 2, false)[1] == '    return sum(xs)' end
-end
-check(diffs == 2, 'diff: two windows in diff mode, got ' .. diffs)
-check(base, 'diff: the base side shows the base version')
-vim.cmd('only')
-check(smrt.breakpoints() == true, 'nvim-dap available')
+check(wait(10000, function()
+  local n = 0
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do if vim.wo[w].diff then n = n + 1 end end
+  return n == 2 end), 'diffview: two windows in diff mode')
+pcall(vim.cmd, 'DiffviewClose')
+vim.api.nvim_set_current_win(code)
+check(smrt.breakpoints() == true, 'breakpoints set')
 local n = 0; for _, l in pairs(require('dap.breakpoints').get()) do n = n + #l end
 check(n == 1, 'one breakpoint set, got ' .. n)
 check(require('dap').adapters.python ~= nil, 'debugpy adapter registered')
+if vim.env.PYTEST == '1' then
+  smrt.test()
+  check(wait(60000, function() return S.findings[1].result ~= nil end), 'neotest ran the test')
+  check(S.findings[1].result == 'failed', 'the test fails (the bug is real): ' .. tostring(S.findings[1].result))
+  local d
+  wait(5000, function()
+    d = vim.tbl_filter(function(x) return x.user_data.kind == 'finding' end, vim.diagnostic.get(nil, { namespace = smrt.ns }))[1]
+    return d and d.user_data.group:match('test ✗') ~= nil end)
+  check(d and d.user_data.group:match('test ✗') ~= nil, 'tags show the failed test: ' .. (d and d.user_data.group or '?'))
+  local dap = require('dap')
+  smrt.debug()
+  check(wait(60000, function() local s = dap.session(); return s and s.current_frame ~= nil end), 'the debugger stops')
+  local s = dap.session()
+  local frame = s and s.current_frame
+  check(frame and frame.source and frame.source.path:match('calc.py$') and frame.line == 4,
+    'stopped at calc.py:4, got ' .. (frame and ((frame.source or {}).path or '?') .. ':' .. tostring(frame.line) or 'none'))
+  check(wait(5000, function() return #wins_by_ft('dapui_scopes') == 1 end), 'the variables panel opens')
+  pcall(dap.terminate)
+  wait(3000, function() return dap.session() == nil end)
+end
 vim.fn.writefile(#fails == 0 and { 'ok' } or fails, vim.env.OUT)
 vim.cmd('qa!')
 LUA
-OUT="$t/out" smrt-nvim --headless -c "luafile $t/check.lua" >/dev/null 2>&1 || true
+py=${SMRT_PYTHON:-$(command -v python3 || true)}
+pytest=0; [ -n "$py" ] && "$py" -c 'import pytest' 2>/dev/null && pytest=1
+[ $pytest = 1 ] || echo "(no pytest in ${py:-python3}: skipping the test run and the debugger; set SMRT_PYTHON)" >&2
+OUT="$t/out" PYTEST=$pytest SMRT_PYTHON="$py" timeout 300 smrt-nvim --headless -c "luafile $t/check.lua" >"$t/log" 2>&1 || true
 if [ "$(cat "$t/out" 2>/dev/null)" = ok ]; then echo "nvim UI: all checks passed"
-else echo "nvim UI FAILED:" >&2; cat "$t/out" >&2 2>/dev/null || echo "(no output)" >&2; exit 1; fi
+else echo "nvim UI FAILED:" >&2; cat "$t/out" >&2 2>/dev/null || { echo "(no output)" >&2; tail -20 "$t/log" >&2; }; exit 1; fi

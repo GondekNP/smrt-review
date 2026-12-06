@@ -1,22 +1,24 @@
--- smrt: smrt-review's findings in Neovim. No dependencies; nvim-dap and a language server are
--- used when present. Works in any checkout of the reviewed repo: open Neovim at its root.
+-- smrt: smrt-review's findings in Neovim. Works in any checkout of the reviewed repo: open Neovim
+-- at its root. The findings become diagnostics (namespace "smrt"), so everything that shows
+-- diagnostics shows them: signs and text beside the code, the file tree, and Trouble's panel
+-- (smrt.ui). Tests and debugging go through neotest, diffs through diffview, when installed.
 --
---   :Findings [N|file]   the PR's findings in the quickfix list (each finding, then ↳ its related
---                        code), and its sheet (smrt-sheet) written next to the JSONL
---   :FindingDetail       the current finding's section of the sheet, in a split
---   :FindingDiff         the finding's file against the PR's base, side by side
---   :FindingsDiff        the whole PR diff
---   :FindingBreakpoints  the finding's repro breakpoints, set in nvim-dap (or listed)
---   :FindingTest [test]  run the finding's test, or the one given ($SMRT_TEST_CMD, else the
---                        project's pytest)
+--   :Findings [N|file]   load the PR's findings, write its sheet (smrt-sheet), open the layout
+--   :FindingDetail       the current finding's section of the sheet
+--   :FindingDiff         the finding's file against the PR's base
+--   :FindingsDiff        the whole PR against its base
+--   :FindingBreakpoints  set the finding's repro breakpoints in nvim-dap
+--   :FindingTest [test]  run the finding's test, or the one given (path::name)
 --   :FindingDebug [test] the same under the debugger, stopping at the finding's breakpoints
 --   :SmrtInfo            what's loaded and what's available here
 --
--- "The current finding" is the quickfix entry under the cursor in the quickfix window, the
--- section the cursor is in on the sheet, or else the last entry you jumped to.
+-- "The current finding" is the one under the cursor: in the findings panel, the sheet, or the
+-- code (a finding's line or one of its related lines); else the last one you were on.
 local M = {}
-local S = { findings = {}, by_id = {}, runs = {} }   -- the loaded PR
+local S = { findings = {}, by_id = {}, runs = {}, tests = {} }   -- the loaded PR
 local WARN, INFO = vim.log.levels.WARN, vim.log.levels.INFO
+local sev = vim.diagnostic.severity
+M.ns = vim.api.nvim_create_namespace('smrt')
 local function say(msg, level) vim.notify('smrt: ' .. msg, level or INFO) end
 
 -- smrt-sheet: on the PATH, or in <repo>/bin, this file being <repo>/nvim/lua/smrt/init.lua
@@ -64,9 +66,13 @@ local function load(file)            -- the most recently reviewed head's record
       if r.sha and (not latest or (r.run_at or '') > (latest.run_at or '')) then latest = r end
     end
   end
-  local sha, findings, runs = latest and latest.sha, {}, {}
+  -- at that head, each run's latest attempt only (a failed run that was retried is history)
+  local sha, findings, runs, last = latest and latest.sha, {}, {}, {}
   for _, r in ipairs(recs) do
-    if r.sha == sha then table.insert(r.location and findings or runs, r) end
+    if r.sha == sha and r.run and (r.run_at or '') > (last[r.run] or '') then last[r.run] = r.run_at or '' end
+  end
+  for _, r in ipairs(recs) do
+    if r.sha == sha and (r.run_at or '') == (last[r.run] or '') then table.insert(r.location and findings or runs, r) end
   end
   table.sort(findings, function(a, b)
     local ka, kb = rank[a.priority] or 4, rank[b.priority] or 4
@@ -77,7 +83,67 @@ local function load(file)            -- the most recently reviewed head's record
   return findings, runs, sha
 end
 
-local function at(loc) return loc.path, (loc.range and loc.range.start and loc.range.start.line) or 1 end
+local function at(loc)
+  local r = loc.range or {}
+  local l = (r.start and r.start.line) or 1
+  return loc.path, l, (r['end'] and r['end'].line) or l
+end
+
+-- What a finding has, at a glance: "#1 high · request.py:299 · ⏺ 2 · test idea · model". After
+-- a test run, "test ✗" (failed: the finding is reproduced) or "test ✓".
+local mark = { failed = ' ✗', passed = ' ✓', skipped = ' –' }
+function M.tags(f)
+  local p, l = at(f.location)
+  local r, t = f.repro or {}, { ('#%d %s'):format(f.n, f.priority or '?'), ('%s:%d'):format(vim.fs.basename(p), l) }
+  local bps = #(r.breakpoints or {})
+  if bps > 0 then table.insert(t, '⏺ ' .. bps) end
+  if r.test or f.result then table.insert(t, 'test' .. (mark[f.result] or ''))
+  elseif r.test_idea then table.insert(t, 'test idea') end
+  table.insert(t, ((f.model or '?'):gsub('^.*/', '')))
+  return table.concat(t, ' · ')
+end
+
+local level = { critical = sev.ERROR, high = sev.ERROR, medium = sev.WARN, low = sev.INFO }
+local function short(s, n)
+  s = vim.trim((s or ''):gsub('%s+', ' '))
+  return #s > n and (s:sub(1, n - 1) .. '…') or s
+end
+
+-- The findings, as diagnostics on their files: each finding at its line, each related line as a
+-- hint pointing back to it.
+local function render()
+  vim.diagnostic.reset(M.ns)
+  local by_buf = {}
+  local function add(path, d)
+    local buf = vim.fn.bufadd(S.root .. '/' .. path)
+    vim.fn.bufload(buf)
+    by_buf[buf] = by_buf[buf] or {}
+    table.insert(by_buf[buf], d)
+  end
+  for _, f in ipairs(S.findings) do
+    local p, l, e = at(f.location)
+    local group = M.tags(f)
+    add(p, { lnum = l - 1, end_lnum = e - 1, col = 0, severity = level[f.priority] or sev.HINT,
+      source = 'smrt', message = f.message or '',
+      user_data = { smrt_id = f.id, kind = 'finding', n = f.n, order = 0, group = group,
+        at = ('%s:%d'):format(vim.fs.basename(p), l), short = ('#%d %s: %s'):format(f.n, f.priority or '?', short(f.message, 70)) } })
+    for i, rel in ipairs(f.related_locations or {}) do
+      local rp, rl = at(rel.location)
+      add(rp, { lnum = rl - 1, col = 0, severity = sev.HINT, source = 'smrt', message = rel.message or '',
+        user_data = { smrt_id = f.id, kind = 'related', n = f.n, order = i, group = group,
+          at = ('↳ %s:%d'):format(vim.fs.basename(rp), rl), short = ('↳ #%d %s'):format(f.n, short(rel.message, 60)) } })
+    end
+  end
+  for buf, ds in pairs(by_buf) do vim.diagnostic.set(M.ns, buf, ds) end
+end
+M.render = render
+
+-- A test's result (from neotest): marks the finding it was run for.
+function M.on_result(pos_id, status)
+  local id = S.tests[pos_id]
+  local f = id and S.by_id[id]
+  if f and f.result ~= status then f.result = status; vim.schedule(render) end
+end
 
 function M.load(arg)
   local r = root()
@@ -86,78 +152,124 @@ function M.load(arg)
     return say('no findings file: run smrt-review, or :Findings <pr> / <path to pr-N.jsonl>', WARN)
   end
   local findings, runs, sha = load(file)
-  S = { root = r, file = file, sha = sha, findings = findings, runs = runs, by_id = {},
-        pr = file:match('pr%-(%d+)%.jsonl$'), sheet = file:gsub('%.jsonl$', '.md') }
+  S = { root = r, file = file, sha = sha, findings = findings, runs = runs, by_id = {}, tests = {},
+        pr = file:match('pr%-(%d+)%.jsonl$'), sheet = (file:gsub('%.jsonl$', '.md')) }
   local items = {}
   for i, f in ipairs(findings) do
+    f.n = i
     S.by_id[f.id] = f
     local p, l = at(f.location)
-    table.insert(items, { filename = r .. '/' .. p, lnum = l,
-      end_lnum = f.location.range and f.location.range['end'] and f.location.range['end'].line or nil,
-      type = (f.priority == 'critical' or f.priority == 'high') and 'E' or 'W',
-      text = ('%d. [%s · %s] %s'):format(i, f.priority or '?', f.model or '?', f.message or ''),
-      user_data = { id = f.id } })
+    table.insert(items, { filename = r .. '/' .. p, lnum = l, type = 'E',
+      text = M.tags(f) .. ': ' .. (f.message or ''), user_data = { id = f.id } })
     for _, rel in ipairs(f.related_locations or {}) do
       local rp, rl = at(rel.location)
       table.insert(items, { filename = r .. '/' .. rp, lnum = rl, type = 'I',
-        text = '   ↳ ' .. (rel.message or ''), user_data = { id = f.id } })
+        text = ('   ↳ #%d %s'):format(i, rel.message or ''), user_data = { id = f.id } })
     end
   end
+  -- the quickfix list too: ]q/[q work without any plugin
   vim.fn.setqflist({}, ' ', { title = ('PR %s · %s · %d findings'):format(S.pr or '?',
     (sha or '?'):sub(1, 7), #findings), items = items })
+  render()
   -- the sheet, regenerated each time
   local out = vim.system({ sheet_cmd, file }, { text = true }):wait()
   if out.code == 0 then vim.fn.writefile(vim.split(out.stdout, '\n'), S.sheet)
   else say('smrt-sheet failed: ' .. (out.stderr or ''), WARN) end
-  -- runs that found nothing, or failed
+  -- one line (more would stop at "Press ENTER"); :SmrtInfo has the rest
+  local clean, errors = 0, 0
   for _, run in ipairs(runs) do
-    if run.no_findings then say(('%s: nothing found'):format(run.model))
-    elseif run.error then say(('%s: error: %s'):format(run.model, run.error), WARN) end
+    if run.no_findings then clean = clean + 1 elseif run.error then errors = errors + 1 end
   end
+  local msg = ('PR %s: %d finding%s'):format(S.pr or '?', #findings, #findings == 1 and '' or 's')
+  if clean > 0 then msg = msg .. (' · %d run%s found nothing'):format(clean, clean == 1 and '' or 's') end
+  if errors > 0 then msg = msg .. (' · %d failed'):format(errors) end
   local head = git({ 'rev-parse', 'HEAD' })
-  if sha and head and head ~= sha then
-    say(('this checkout is at %s, the findings are for %s. Line numbers may not match: '
-      .. 'git worktree add ../pr-%s %s'):format(head:sub(1, 7), sha:sub(1, 7), S.pr or 'N', sha:sub(1, 7)), WARN)
-  end
-  vim.cmd('botright copen')
+  S.stale = sha and head and head ~= sha and head or nil
+  if S.stale then msg = msg .. (' · this checkout isn\'t the reviewed commit %s (:SmrtInfo)'):format(sha:sub(1, 7)) end
+  say(short(msg, vim.o.columns - 12), S.stale and WARN or INFO)
+  vim.api.nvim_exec_autocmds('User', { pattern = 'SmrtFindings' })
 end
 
--- The finding the cursor is on: the quickfix line, the sheet section, or the last jump.
-function M.current()
+local function sheet_id()             -- the finding whose section of the sheet the cursor is in
+  local l = vim.fn.search('\\[\\[.\\{-}\\]\\]', 'bcnW')
+  return l > 0 and vim.fn.getline(l):match('%[%[(.-)%]%]') or nil
+end
+
+-- The finding the cursor is on. quiet: don't complain if there's none.
+function M.current(quiet)
   local id
-  if vim.bo.buftype == 'quickfix' then
+  if vim.bo.filetype == 'trouble' then
+    local ok, View = pcall(require, 'trouble.view')
+    for _, v in ipairs(ok and View.get({ open = true }) or {}) do
+      if v.view.win.win == vim.api.nvim_get_current_win() then
+        local it = v.view:at().item
+        id = it and it.item and it.item.user_data and it.item.user_data.smrt_id
+      end
+    end
+  elseif vim.bo.buftype == 'quickfix' then
     local it = vim.fn.getqflist()[vim.fn.line('.')]
     id = it and it.user_data and it.user_data.id
   elseif S.sheet and vim.api.nvim_buf_get_name(0) == S.sheet then
-    local l = vim.fn.search('\\[\\[.\\{-}\\]\\]', 'bcnW')
-    id = l > 0 and vim.fn.getline(l):match('%[%[(.-)%]%]') or nil
+    id = sheet_id()
+  else
+    for _, d in ipairs(vim.diagnostic.get(0, { namespace = M.ns, lnum = vim.fn.line('.') - 1 })) do
+      id = d.user_data.smrt_id
+      if d.user_data.kind == 'finding' then break end
+    end
   end
-  if not id then
-    local q = vim.fn.getqflist({ idx = 0, items = 0 })
-    local it = q.items[q.idx]
-    id = it and it.user_data and it.user_data.id
-  end
-  local f = id and S.by_id[id]
-  if not f then say('no current finding: run :Findings, then pick an entry', WARN) end
+  if id and S.by_id[id] then S.last = id elseif quiet then return nil end
+  local f = S.by_id[S.last or '']
+  if not f and not quiet then say('no current finding: run :Findings, then pick one', WARN) end
   return f
 end
 
-local function goto_finding(f)
+-- Opens a finding's line in the current window.
+function M.jump(f)
   local p, l = at(f.location)
-  if vim.bo.buftype == 'quickfix' then vim.cmd('wincmd p') end
   vim.cmd.edit(vim.fn.fnameescape(S.root .. '/' .. p))
   pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 })
+  vim.cmd('normal! zz')
+  S.last = f.id
 end
 
-function M.detail()
-  local f = M.current(); if not f then return end
-  vim.cmd('botright vsplit ' .. vim.fn.fnameescape(S.sheet))
-  vim.fn.search('\\V[[' .. f.id .. ']]', 'w')
-  vim.cmd('normal! zt')
+local function sheet_win()
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if S.sheet and vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) == S.sheet then return w end
+  end
+end
+
+local function scroll_sheet(w, f)
+  vim.api.nvim_win_call(w, function()
+    vim.fn.cursor(1, 1)
+    if vim.fn.search('\\V[[' .. f.id .. ']]', 'cW') > 0 then vim.cmd('normal! zt') end
+  end)
+end
+
+-- The detail: the sheet, open beside the findings, at the current finding.
+function M.detail(f)
+  f = f or M.current(); if not f then return end
+  local w = sheet_win()
+  if not w then
+    local from = vim.api.nvim_get_current_win()
+    vim.cmd('botright vsplit ' .. vim.fn.fnameescape(S.sheet))
+    vim.bo.modifiable, vim.bo.readonly = false, true
+    vim.wo.number, vim.wo.wrap = false, true
+    w = vim.api.nvim_get_current_win()
+    if vim.api.nvim_win_is_valid(from) then vim.api.nvim_set_current_win(from) end
+  end
+  scroll_sheet(w, f)
+end
+
+-- Keeps the detail on the finding under the cursor, if the detail is open.
+function M.follow()
+  if not S.sheet or (S.sheet and vim.api.nvim_buf_get_name(0) == S.sheet) then return end
+  local w = sheet_win(); if not w then return end
+  local f = M.current(true)
+  if f and f.id ~= S.shown then S.shown = f.id; scroll_sheet(w, f) end
 end
 
 -- The PR's base commit: merge-base of the head with origin/<base>, or <base>.
-local function base()
+function M.base()
   local pj = S.file and S.file:gsub('%.jsonl$', '.pr.json')
   local ok, pr = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(pj), '\n')) end)
   local b = ok and pr and pr.baseRefName
@@ -169,27 +281,19 @@ local function base()
   return nil, ('neither origin/%s nor %s is here: git fetch origin %s'):format(b, b, b)
 end
 
+local function diffview(args)
+  local b, why = M.base()
+  if not b then return say('no base to diff against: ' .. why, WARN) end
+  if vim.fn.exists(':DiffviewOpen') ~= 2 then return say('diffview.nvim is not installed', WARN) end
+  vim.cmd('DiffviewOpen ' .. b .. (args or ''))
+end
 function M.diff()
   local f = M.current(); if not f then return end
-  local b, why = base()
-  if not b then return say('no base to diff against: ' .. why, WARN) end
-  goto_finding(f)
-  local p = (at(f.location))
-  local ft = vim.bo.filetype
-  local old = git({ 'show', b .. ':' .. p }) or ''
-  vim.cmd('diffthis')
-  vim.cmd('leftabove vnew')
-  vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(old, '\n'))
-  vim.bo.buftype, vim.bo.bufhidden, vim.bo.swapfile, vim.bo.modifiable = 'nofile', 'wipe', false, false
-  vim.bo.filetype = ft
-  pcall(vim.api.nvim_buf_set_name, 0, ('base %s:%s'):format(b:sub(1, 7), p))
-  vim.cmd('diffthis | wincmd p')
+  diffview(' -- ' .. vim.fn.fnameescape((at(f.location))))
 end
-
 function M.pr_diff()
   if not S.file then return say('run :Findings first', WARN) end
-  vim.cmd('tabnew ' .. vim.fn.fnameescape((S.file:gsub('%.jsonl$', '.diff'))))
-  vim.bo.readonly = true
+  diffview()
 end
 
 function M.breakpoints(f)
@@ -197,22 +301,17 @@ function M.breakpoints(f)
   local bps = (f.repro or {}).breakpoints or {}
   if #bps == 0 then return say('this finding names no breakpoints', WARN) end
   local ok, dapbp = pcall(require, 'dap.breakpoints')
-  local items = {}
+  if not ok then return say('nvim-dap is not installed', WARN) end
+  local n = 0
   for _, b in ipairs(bps) do
     local p, l = b:match('^(.-):(%d+)')
     if p then
-      local file = S.root .. '/' .. p
-      if ok then
-        local buf = vim.fn.bufadd(file); vim.fn.bufload(buf)
-        dapbp.set({}, buf, tonumber(l))
-      end
-      table.insert(items, { filename = file, lnum = tonumber(l), text = 'breakpoint: ' .. f.id })
+      local buf = vim.fn.bufadd(S.root .. '/' .. p); vim.fn.bufload(buf)
+      dapbp.set({}, buf, tonumber(l)); n = n + 1
     end
   end
-  vim.fn.setloclist(0, {}, ' ', { title = 'breakpoints', items = items })
-  say(('%d breakpoint%s %s (:lopen lists them)'):format(#items, #items == 1 and '' or 's',
-    ok and 'set in nvim-dap' or 'listed; nvim-dap is not installed'))
-  return ok
+  say(('%d breakpoint%s set (⏺ in the margin)'):format(n, n == 1 and '' or 's'))
+  return true
 end
 
 local function test_of(f, given)          -- given: a test id from the command line
@@ -223,24 +322,21 @@ local function test_of(f, given)          -- given: a test id from the command l
     .. (r.test_idea and ('. Test idea: ' .. r.test_idea) or ''), WARN)
 end
 
-function M.test(given)
+-- Runs the finding's test with neotest (strategy 'dap': under the debugger), which marks it
+-- passed or failed beside the test and in its panel; the finding's tags show the result too.
+function M.test(given, strategy)
   local f = M.current(); if not f then return end
   local t = test_of(f, given); if not t then return end
-  local cmd = vim.env.SMRT_TEST_CMD or (vim.fn.shellescape(M.python()) .. ' -m pytest')
-  vim.cmd('botright 15new')
-  vim.fn.jobstart(cmd .. ' ' .. vim.fn.shellescape(t), { term = true, cwd = S.root })
-  vim.cmd('startinsert')
+  if strategy == 'dap' and not M.breakpoints(f) and not pcall(require, 'dap') then return end
+  local ok, neotest = pcall(require, 'neotest')
+  if not ok then return say('neotest is not installed', WARN) end
+  local file, rest = t:match('^([^:]+)(.*)$')
+  local id = vim.fs.normalize(S.root .. '/' .. file) .. rest
+  S.tests[id] = f.id
+  neotest.run.run({ id, strategy = strategy })
+  if strategy ~= 'dap' then neotest.output_panel.open() end
 end
-
-function M.debug(given)
-  local f = M.current(); if not f then return end
-  local t = test_of(f, given); if not t then return end
-  local ok, dap = pcall(require, 'dap')
-  if not ok then return say('nvim-dap is not installed (scripts/install.sh --nvim)', WARN) end
-  M.breakpoints(f)
-  dap.run({ type = 'python', request = 'launch', name = 'finding ' .. f.id, module = 'pytest',
-    args = { t, '-q' }, cwd = S.root, pythonPath = M.python(), justMyCode = false })
-end
+function M.debug(given) M.test(given, 'dap') end
 
 function M.info()
   local lsp = vim.lsp.get_clients({ bufnr = 0 })
@@ -248,23 +344,38 @@ function M.info()
     'findings:  ' .. (S.file or 'none loaded (:Findings)'),
     'reviewed:  ' .. (S.sha and S.sha:sub(1, 7) or '-') .. '   checkout: ' .. ((git({ 'rev-parse', '--short', 'HEAD' })) or '-'),
     'python:    ' .. M.python(),
-    'tests:     ' .. (vim.env.SMRT_TEST_CMD or (M.python() .. ' -m pytest')),
+    'tests:     ' .. (pcall(require, 'neotest') and 'neotest (pytest)' or 'neotest not installed'),
     'debugger:  ' .. (pcall(require, 'dap') and 'nvim-dap' or 'not installed'),
     'language:  ' .. (#lsp > 0 and lsp[1].name or 'no server on this buffer'),
   }
+  for _, run in ipairs(S.runs or {}) do
+    if run.no_findings then table.insert(lines, ('run:       %s · %s: nothing found'):format(run.model, run.lens))
+    elseif run.error then table.insert(lines, ('run:       %s · %s: failed: %s'):format(run.model, run.lens, short(run.error, 100))) end
+  end
+  if S.stale then
+    table.insert(lines, ('line numbers may not match: the findings are for %s. To review that commit: '
+      .. 'git worktree add ../pr-%s %s'):format(S.sha:sub(1, 7), S.pr or 'N', S.sha:sub(1, 7)))
+  end
   say('\n' .. table.concat(lines, '\n'))
 end
 
 function M.setup()
   local c = vim.api.nvim_create_user_command
   c('Findings', function(o) M.load(o.args) end, { nargs = '?', complete = 'file' })
-  c('FindingDetail', M.detail, {})
+  c('FindingDetail', function() M.detail() end, {})
   c('FindingDiff', M.diff, {})
   c('FindingsDiff', M.pr_diff, {})
   c('FindingBreakpoints', function() M.breakpoints() end, {})
   c('FindingTest', function(o) M.test(o.args) end, { nargs = '?' })
   c('FindingDebug', function(o) M.debug(o.args) end, { nargs = '?' })
   c('SmrtInfo', M.info, {})
+  vim.api.nvim_create_autocmd({ 'CursorMoved' }, { group = vim.api.nvim_create_augroup('smrt', {}),
+    callback = function() if S.sheet then M.follow() end end })
+  vim.diagnostic.config({
+    virtual_text = { spacing = 4, prefix = '', format = function(d) return d.user_data.short end },
+    signs = { text = { [sev.ERROR] = '▲', [sev.WARN] = '▲', [sev.INFO] = '△', [sev.HINT] = '↳' } },
+    underline = false, severity_sort = true,
+  }, M.ns)
 end
 
 M._state = function() return S end   -- for tests

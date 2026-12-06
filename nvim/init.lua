@@ -1,6 +1,6 @@
 -- smrt-nvim: a small Neovim setup for reviewing smrt-review's findings. Started by the smrt-nvim
 -- command (scripts/install.sh --nvim) with its own config and data folders, so it never touches
--- your own Neovim. Space is the leader. :SmrtKeys lists the keys below.
+-- your own Neovim. Space is the leader; press it and wait for the list of keys (:SmrtKeys too).
 local home = vim.env.SMRT_NVIM_HOME or (vim.fn.stdpath('data') .. '-tools')
 vim.g.mapleader = ' '
 vim.o.number, vim.o.relativenumber, vim.o.signcolumn = true, false, 'yes'
@@ -61,28 +61,19 @@ if ok_dap then
   k('n', '<leader>dk', function() w().hover() end, { desc = 'debug: value under cursor' })
 end
 
--- Findings
-local k = vim.keymap.set
-k('n', ']f', '<cmd>cnext<cr>', { desc = 'next finding or related line' })
-k('n', '[f', '<cmd>cprev<cr>', { desc = 'previous finding or related line' })
-k('n', '<leader>fl', '<cmd>botright copen<cr>', { desc = 'findings: list' })
-k('n', '<leader>fd', smrt.detail, { desc = 'findings: detail' })
-k('n', '<leader>fD', smrt.diff, { desc = 'findings: diff against the base' })
-k('n', '<leader>fP', smrt.pr_diff, { desc = 'findings: whole PR diff' })
-k('n', '<leader>fb', function() smrt.breakpoints() end, { desc = 'findings: set its breakpoints' })
-k('n', '<leader>ft', function() smrt.test() end, { desc = 'findings: run its test' })
-k('n', '<leader>fT', function() smrt.debug() end, { desc = 'findings: debug its test' })
-k('n', '<leader>fi', smrt.info, { desc = 'findings: info' })
+-- The layout and its plugins (smrt.ui): findings, files, tests, debug panels, diffs, keys.
+require('smrt.ui').setup()
 
 vim.api.nvim_create_user_command('SmrtKeys', function()
   local lines = {}
   for _, m in ipairs(vim.api.nvim_get_keymap('n')) do
-    if m.desc and (m.desc:match('^findings') or m.desc:match('^debug')) then
+    if m.desc and (m.desc:match('^findings') or m.desc:match('^debug') or m.desc:match('^tests')) then
       table.insert(lines, ('%-12s %s'):format(m.lhs:gsub(' ', '<space>'), m.desc))
     end
   end
   table.sort(lines)
   vim.list_extend(lines, { '', 'gd definition · grr references · K hover · <C-o> back · ]f/[f next/prev finding',
-    'in the findings sheet: gF on any path:line opens it there' })
+    '<space>e files · <C-w>h/l between panels · q closes a panel · in the detail: gF opens a path:line',
+    'press <space> and wait: which-key lists these' })
   vim.notify(table.concat(lines, '\n'))
 end, {})

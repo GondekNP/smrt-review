@@ -49,18 +49,28 @@ For now, each run writes its findings as JSON lines to `smrt-design/reviews/pr-<
 
 ## Going through findings in Neovim
 
-`scripts/install.sh --nvim` adds `smrt-nvim`: a pinned Neovim with its own small config, a Python language server and a debugger. It installs into your home folder, needs only curl, tar and git, and leaves any Neovim of your own alone. Run it inside the repo's container (or anywhere with a checkout of the repo), then, from the repo's root, at the PR's commit:
+`scripts/install.sh --nvim` adds `smrt-nvim`: a pinned Neovim with its own config and off-the-shelf plugins, a Python language server and a debugger. It installs into your home folder, needs only curl, tar and git, and leaves any Neovim of your own alone. Run it inside the repo's container (or anywhere with a checkout of the repo), then, from the repo's root, at the PR's commit:
 
 ```sh
 smrt-nvim +'Findings 51'
 ```
 
-- **The list:** every finding, most severe first, each followed by the code it leads to (`↳`). `<Enter>` jumps there; `]f` and `[f` step through.
-- **The detail:** `<space>fd` opens the finding's write-up: what's wrong, related code (`gF` on any `path:line` opens it), how to reproduce it, and a draft review comment.
-- **The code:** `gd` goes to a definition (into the project's dependencies too), `grr` lists references, `K` shows docs, `<C-o>` goes back. `<space>fD` diffs the file against the PR's base; `<space>fP` opens the whole PR diff.
-- **Tests and debugging:** `<space>ft` runs the finding's test; `<space>fT` runs it under the debugger, stopping at the finding's breakpoints (`<F5>` continue, `<F10>`/`<F11>` step, `<space>ds` variables). Both need the project's environment, so they work in its dev container, not in a bare checkout.
+```
+┌ Files ──────┬ code ───────────────────────┬ Findings ─────────────────────────────┐
+│ the PR's    │▲ 299 @lru_cache   #1 high: … │ ▾ #1 high · request.py:299 · ⏺ 2 · …  │
+│ changes     │↳ 293 if options…  ↳ #1 …     │   ├╴request.py:299 The request model… │
+│ marked ~ +  │⏺ 302 return …                │   └╴↳ request.py:293 The validation…  │
+│             │                             ├ Detail ───────────────────────────────┤
+│             │                             │ the finding's write-up                │
+├─────────────┴─────────────────────────────┴───────────────────────────────────────┘
+```
 
-`:SmrtKeys` lists the keys; `:SmrtInfo` shows what's loaded and available.
+- **Findings, right:** one group per finding, most severe first. The heading says what it has: `⏺ 2` breakpoints, a `test` or only a `test idea`, and once you've run it, `test ✗` (it fails: the finding is real) or `test ✓`. Under it, the finding's line and the related code it leads to (`↳`). `<Enter>` jumps there; `]f` and `[f` step through from anywhere.
+- **Detail, under it:** the write-up of the finding you're on (it follows you): what's wrong, related code (`gF` on a `path:line` opens it), how to reproduce it, a draft review comment.
+- **In the code:** `▲` marks a finding's line, `↳` a related line, with a short note at the end of the line. `gd` goes to a definition (into the project's dependencies too), `grr` lists references, `K` shows docs, `<C-o>` goes back.
+- **Files, left:** the repo, with the PR's changes marked against its base (`<space>e` toggles it). `<space>fD` diffs the finding's file against the base, `<space>fP` the whole PR (`<space>fq` closes the diff).
+- **Tests and debugging:** `<space>ft` runs the finding's test, `<space>fT` debugs it: the debugger stops at the finding's breakpoints and the variables and call stack open on the right (`<F5>` continue, `<F10>`/`<F11>` step, `<space>dq` stop). Today's findings only have test ideas, so name a test: `:FindingDebug tests/x.py::test_y`. `<space>tt` runs the test under the cursor. Both need the project's environment, so they work in its dev container, not in a bare checkout.
+- **Moving around:** `<C-w>h`/`<C-w>l` between panels, `q` closes one. Press `<space>` and wait for the list of keys. `:SmrtInfo` shows what's loaded, which runs found nothing or failed, and whether your checkout matches the reviewed commit.
 
 ## Your own lens
 

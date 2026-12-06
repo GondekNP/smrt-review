@@ -3,9 +3,11 @@
 # curl, tar and git; installs nothing system-wide and no root. Installs, pinned in nvim.lock:
 #   Neovim, as `smrt-nvim` (its own config, NVIM_APPNAME=smrt-nvim: your own Neovim, if any,
 #   is untouched), the config in this repo's nvim/ (linked, so edits show up at once),
-#   basedpyright (Python language server, brings its own Node), debugpy (for nvim-dap), and the
-#   nvim-dap and nvim-dap-python plugins. Everything goes under $SMRT_NVIM_HOME
-#   (~/.local/share/smrt-nvim-tools) plus the smrt-nvim command in ~/.local/bin.
+#   basedpyright (Python language server, brings its own Node), debugpy (for nvim-dap), the
+#   tree-sitter Python grammar (neotest finds tests with it; compiled with zig from PyPI, so no C
+#   compiler is needed), and the plugins listed in nvim.lock. Everything goes under
+#   $SMRT_NVIM_HOME (~/.local/share/smrt-nvim-tools) and Neovim's own data folder for smrt-nvim
+#   (~/.local/share/smrt-nvim), plus the smrt-nvim command in ~/.local/bin.
 # Re-running is safe; it skips what's already at the pinned version.
 set -euo pipefail
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,11 +43,28 @@ if [ "$("$home/bin/uv" --version 2>/dev/null | awk '{print $2}')" != "$uvv" ]; t
   tar -xzf "$home/uv.tar.gz" -C "$home/bin" --strip-components 1 "uv-$arch-unknown-linux-musl/uv"
   rm "$home/uv.tar.gz"
 fi
-export UV_CACHE_DIR="$home/cache" UV_PYTHON_INSTALL_DIR="$home/python" UV_TOOL_DIR="$home/tools" \
+rm -rf "$home/cache"                     # no download cache: it only grows, and nothing reuses it
+export UV_NO_CACHE=1 UV_PYTHON_INSTALL_DIR="$home/python" UV_TOOL_DIR="$home/tools" \
        UV_TOOL_BIN_DIR="$home/bin" UV_NO_CONFIG=1
 "$home/bin/uv" tool install -q "basedpyright==$(pypi basedpyright)"
 [ -x "$home/debugpy/bin/python" ] || "$home/bin/uv" venv -q "$home/debugpy"
 "$home/bin/uv" pip install -q --python "$home/debugpy/bin/python" "debugpy==$(pypi debugpy)"
+
+# The Python grammar for tree-sitter, where Neovim finds parsers (site/parser/). Compiled with zig,
+# from PyPI into a throwaway environment, as there's often no C compiler in a dev container.
+read -r _ _ gv gsum <<<"$(awk '$1 == "grammar" && $2 == "python" { print; exit }' "$lock")"
+parser="$data/site/parser/python.so"
+if [ "$(cat "$parser.version" 2>/dev/null)" != "$gv" ]; then
+  tmp=$(mktemp -d "$home/.grammar.XXXX")
+  fetch "https://github.com/tree-sitter/tree-sitter-python/archive/refs/tags/v$gv.tar.gz" "$gsum" "$tmp/src.tar.gz"
+  tar -xzf "$tmp/src.tar.gz" -C "$tmp" --strip-components 1
+  "$home/bin/uv" venv -q "$tmp/zig"
+  "$home/bin/uv" pip install -q --python "$tmp/zig/bin/python" "ziglang==$(pypi ziglang)"
+  mkdir -p "$(dirname "$parser")"
+  ZIG_GLOBAL_CACHE_DIR="$tmp/cache" ZIG_LOCAL_CACHE_DIR="$tmp/cache" "$tmp/zig/bin/python" -m ziglang cc \
+    -shared -fPIC -O2 -I "$tmp/src" "$tmp/src/parser.c" "$tmp/src/scanner.c" -o "$parser"
+  echo "$gv" > "$parser.version"; rm -rf "$tmp"
+fi
 
 # Plugins, at pinned commits, where Neovim loads them by itself (its packpath)
 awk '$1 == "plugin" { print $2, $3, $4 }' "$lock" | while read -r name url commit; do
