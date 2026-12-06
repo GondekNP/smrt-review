@@ -65,7 +65,7 @@ done
 rc=0
 tar -C "$work/in" -c . |
   docker run --rm -i --read-only --tmpfs /work:rw,noexec,nosuid,size=4g,mode=1777 \
-    --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g \
+    --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory "${SMRT_MEMORY:-4g}" \
     "$image" "$repo" "$pr" > "$work/out.tar" || rc=$?
 
 [ -s "$work/out.tar" ] || { echo "the container sent no results (exit $rc)" >&2; exit $(( rc ? rc : 1 )); }
