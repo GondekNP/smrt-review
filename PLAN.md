@@ -8,7 +8,7 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 | --- | --- |
 | 1. One lens, one model, findings only | **Built; pipeline works end to end.** `bin/smrt-review`, `lib/`, the maintainability lens and the dev container are in place. `tests/smoke.sh` passes (15 checks, fake OpenCode and `gh`). The `DSE OpenCode` App exists and is installed on both fire-recovery repos, their `main` and `dev` are protected, and real tokens have been minted and checked |
 | 1b. Standalone: a pure clone in a container | **Built and run on a real PR.** `scripts/host/review.sh`, `image/`, the read-only lens build. No smoke test of the container path yet |
-| 2. The Neovim loop | Designed below; nothing built |
+| 2. The Neovim loop | **Proof of concept built:** `smrt-nvim` (`scripts/install.sh --nvim`), `nvim/`, `bin/smrt-sheet`. Findings list, sheet, diff against base, LSP, tests and nvim-dap from findings. Not built: posting with octo.nvim |
 | 3. The grid and the skepticism | Manifests work; consensus, verify and more lenses not built |
 | 4. Tests from findings | `lib/test.sh` drafted and tested against fakes; `bin/smrt-test`, its agent and `:FindingTest` not built |
 | 5. SMRT reads the reviews | Not started |
@@ -269,43 +269,14 @@ App-token pushes trigger CI, unlike Actions' `GITHUB_TOKEN`.
 
 ## The Neovim loop (phase 2)
 
-No plugin. Quickfix holds the list, a generated markdown sheet holds the detail, and [octo.nvim](https://github.com/pwntester/octo.nvim) posts comments as you. Trouble.nvim is optional, and the VS Code debugger stays for repros until nvim-dap earns its place.
+No plugin to install from elsewhere and nothing VS Code-specific: the review UI is part of this repo, installed by `scripts/install.sh --nvim` into whatever container (or machine) has a checkout of the reviewed repo. One core that adapts to what's there, so the same thing works in a project's dev container (everything) and in a bare checkout (reading, navigating, diffs).
 
-`review-qf <pr>` turns the JSONL into quickfix lines. Neovim's default `errorformat` parses `path:line:message`:
+- **`smrt-nvim`:** pinned Neovim (`scripts/nvim.lock`), run with `NVIM_APPNAME=smrt-nvim` so it has its own config (`nvim/`, linked) and never touches anyone's own Neovim. Python tools come from a pinned uv into their own environments: basedpyright (language server, brings Node) and debugpy. Plugins: nvim-dap and nvim-dap-python, at pinned commits, cloned into Neovim's packpath. Only curl, tar and git are needed; nothing system-wide, no root.
+- **`nvim/lua/smrt`:** `:Findings [N]` builds the quickfix list from the JSONL (each finding, then `↳` its related locations, most severe first) and regenerates the sheet. `:FindingDetail`, `:FindingDiff` (file against the merge-base with `origin/<base>`), `:FindingsDiff`, `:FindingBreakpoints` (the repro's `path:line`s, into nvim-dap), `:FindingTest` (`$SMRT_TEST_CMD`, else the project's pytest), `:FindingDebug` (that test under nvim-dap with the breakpoints), `:SmrtInfo`. The project's Python is `$SMRT_PYTHON`, else `.pixi/envs/default`, `.venv`, `venv`, else `python3`; the language server and debugger both use it, so jumps and debugging reach into its dependencies.
+- **`bin/smrt-sheet`:** `jq`, the JSONL as a markdown sheet (sections per finding: message, related `path:line — why` for `gF`, detail, repro, draft comment ending in `Assisted-by: OpenCode:<model> (<lens> lens)`). Useful without Neovim too.
+- Findings are for one commit: `:Findings` warns when the checkout is elsewhere and says how to get a worktree at it.
 
-```bash
-jq -r '
-  if .no_findings then "\(.lens)/\(.model) @\(.sha[0:7]): nothing found. \(.note // "")"
-  elif .error then "\(.lens)/\(.model) @\(.sha[0:7]): ERROR \(.error)"
-  elif .tests then "\(.test | split("::")[0]):1: [test \(.result) · \(.model)] for \(.tests)"
-  elif .lens == "you" then "you @\(.sha[0:7]): \(.message) [[\(.id)]]"
-  elif .location then
-    "\(.location.path):\(.location.range.start.line): [\(.priority) · \(.model) · \(.lens)] \(.message) [[\(.id)]]",
-    (.related_locations[]? | "\(.location.path):\(.location.range.start.line):     ↳ \(.message)")
-  else empty end' "smrt-design/reviews/pr-$1.jsonl"
-```
-
-```lua
-vim.api.nvim_create_user_command('Findings', function(o)
-  vim.fn.setqflist({}, ' ', { title = 'PR ' .. o.args, lines = vim.fn.systemlist('review-qf ' .. o.args) })
-  vim.cmd('copen | vsplit smrt-design/reviews/pr-' .. o.args .. '.md')
-end, { nargs = 1 })
-
-vim.api.nvim_create_user_command('FindingTest', function(o)  -- smrt-test on the current entry
-  local qf = vim.fn.getqflist({ idx = 0, items = 0, title = 0 })
-  local item = qf.items[qf.idx]
-  local id = item and item.text:match('%[%[(.-)%]%]')
-  local model = o.args ~= '' and o.args or vim.env.SMRT_TEST_MODEL
-  if not id then return vim.notify('no finding id on this entry', vim.log.levels.WARN) end
-  if not model then return vim.notify('pass a model or set SMRT_TEST_MODEL', vim.log.levels.WARN) end
-  vim.cmd('botright split | terminal smrt-test ' .. vim.fn.shellescape(model) .. ' '
-    .. qf.title:match('%d+') .. ' ' .. vim.fn.shellescape(id))
-end, { nargs = '?' })
-```
-
-`review-sheet <pr>` is a second `jq` filter that writes `pr-<N>.md`. Each finding gets a section with the summary, detail, related locations as `path:line — why` (`gF` jumps), the repro, and a draft comment ending in `Assisted-by: OpenCode:<model> (<lens> lens)`.
-
-Posting: `:Octo review start`, then `<space>ca` on a line, then `:Octo review submit`. Test octo's `use_local_fs` first, to see whether quickfix's local buffers and octo's diff buffers line up. The fallback is `gh api repos/{owner}/{repo}/pulls/<N>/comments` with `commit_id`, `path`, `line` and `side=RIGHT`. Lines outside the diff hunks take a file-level comment (`subject_type=file`) or go in the review body.
+**Not built yet:** posting. Plan: octo.nvim (`:Octo review start`, comment on a line, `:Octo review submit`), which needs your own GitHub login in the container; check that its diff buffers and our local buffers line up (`use_local_fs`). Fallback: `gh api repos/{owner}/{repo}/pulls/<N>/comments` with `commit_id`, `path`, `line`, `side=RIGHT`; lines outside the hunks take a file-level comment. Also `:FindingTest` via `smrt-test` once phase 4 is built.
 
 ## Turning findings into tests: smrt-test (phase 4)
 
@@ -347,7 +318,7 @@ How results feed back:
 ## Scaling up (phase 3)
 
 - **The grid** is a manifest (`model,lens` rows) passed to `--manifest`. Runs are sequential. To parallelise (`xargs -P`), give each run its own output file and concatenate them, because long appends can interleave.
-- **Consensus** is a read-time `jq` view. Findings at the same `sha`, in the same file, within 5 lines of the cluster's first finding, form a cluster with `agreed_by` (models) and `lenses`. `review-qf` sorts by `agreed_by | length`. If `jq` proves too blunt, add a `review-dedupe` lens.
+- **Consensus** is a read-time `jq` view. Findings at the same `sha`, in the same file, within 5 lines of the cluster's first finding, form a cluster with `agreed_by` (models) and `lenses`. `:Findings` and `smrt-sheet` sort by `agreed_by | length`. If `jq` proves too blunt, add a `review-dedupe` lens.
 - **Taming over-eager lenses:**
   - explicit no-findings lines;
   - the cap and bar in the contract;

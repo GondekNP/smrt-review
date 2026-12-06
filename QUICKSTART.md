@@ -47,6 +47,21 @@ Either way, a summary prints at the end: each finding with its file and line, `c
 
 For now, each run writes its findings as JSON lines to `smrt-design/reviews/pr-<N>.jsonl`, in the repo's checkout if you ran from one. Each finding has a location, a priority, the reasoning, related code and how to reproduce it, plus which model found it and what the run cost. Later work will make these comfortable to review: merging what several models agree on, and walking through findings next to the code in your editor.
 
+## Going through findings in Neovim
+
+`scripts/install.sh --nvim` adds `smrt-nvim`: a pinned Neovim with its own small config, a Python language server and a debugger. It installs into your home folder, needs only curl, tar and git, and leaves any Neovim of your own alone. Run it inside the repo's container (or anywhere with a checkout of the repo), then, from the repo's root, at the PR's commit:
+
+```sh
+smrt-nvim +'Findings 51'
+```
+
+- **The list:** every finding, most severe first, each followed by the code it leads to (`↳`). `<Enter>` jumps there; `]f` and `[f` step through.
+- **The detail:** `<space>fd` opens the finding's write-up: what's wrong, related code (`gF` on any `path:line` opens it), how to reproduce it, and a draft review comment.
+- **The code:** `gd` goes to a definition (into the project's dependencies too), `grr` lists references, `K` shows docs, `<C-o>` goes back. `<space>fD` diffs the file against the PR's base; `<space>fP` opens the whole PR diff.
+- **Tests and debugging:** `<space>ft` runs the finding's test; `<space>fT` runs it under the debugger, stopping at the finding's breakpoints (`<F5>` continue, `<F10>`/`<F11>` step, `<space>ds` variables). Both need the project's environment, so they work in its dev container, not in a bare checkout.
+
+`:SmrtKeys` lists the keys; `:SmrtInfo` shows what's loaded and available.
+
 ## Your own lens
 
 Copy `agents/review-maintainability.md` to `agents/review-<name>.md`, and change the lens description and the prompt: write your own, or `@include` another prompt from the vendored toolkit. Keep the permissions block and the `@include prompts/review-contract.md` line, which tells the model what to output. Then run `scripts/build_agents.sh`, and rebuild the standalone image if you use it. PLAN.md, "Lenses", explains the permissions.
