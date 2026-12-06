@@ -12,4 +12,4 @@ if [ ! -w "$src/.git" ]; then
   echo "Docker Desktop on Linux maps your files to root in containers; see PLAN.md, Where it runs." >&2
   exit 1
 fi
-"$src/scripts/install.sh"
+"$src/scripts/install.sh" --nvim                 # with the review UI, smrt-nvim
