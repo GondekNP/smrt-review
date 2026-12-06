@@ -17,3 +17,5 @@ for a in "$@"; do case $a in --read-only) ro=(--read-only) ;; --nvim) nvim=1 ;;
 "$src/scripts/build_agents.sh" ${ro[@]+"${ro[@]}"}
 if [ -n "$nvim" ]; then "$src/scripts/install_nvim.sh"; fi
 echo "linked: $(ls "$HOME/.local/bin" | tr '\n' ' ')"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;;
+  *) echo "add ~/.local/bin to your PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2 ;; esac
