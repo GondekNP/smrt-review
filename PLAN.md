@@ -28,7 +28,9 @@ Multi-model PR review, in plain files. Started Dec 1, 2026 · updated Dec 2, 202
 
 MiniMax's four, spot-checked against the code: `docs/ENDPOINTS.md` not updated for the new options and endpoint (confirmed); provider keys declared twice, with `PROVIDER_KEYS[...]` raising `KeyError` (a 500) on a mismatch (confirmed); the validator loading provider config from disk (structure confirmed); the "Processing choices" note listing nodata as kept under a custom mask (the listing confirmed; that nodata is always dropped regardless, not checked). The cheapest model did the most useful work. Sonnet read one file and stopped, so how thoroughly a lens explores is now the open question, not whether the pipeline works. Both grids together cost $0.70. Gemini 3.8 Flash was refused by the account's OpenRouter data policy (ZDR), so MiniMax replaced it.
 
-**Next:** phase 3's consensus and verify, which this grid already argues for (one model finds four things the others call minor or miss), and a look at how much each lens explores (Sonnet's three tool calls).
+**Playground** (`playground/`, `scripts/playground.sh`): a small PR, `calc`, with eight planted issues (two high, three medium, three low) and an answer key, built into a local repo with a fixed head SHA. `smrt-review` runs on it without GitHub (`smrt.offline`), and the answer key gives the review UI something to show. Not run against real models yet.
+
+**Next:** run the spread grid on the playground and compare it with the answer key; phase 3's consensus and verify, which the PR 51 grid already argues for (one model finds four things the others call minor or miss); and a look at how much each lens explores (Sonnet's three tool calls).
 
 ## Goal and principles
 
@@ -66,7 +68,9 @@ Out of scope: implementation (Claude Code or OpenCode in auto mode does that; a 
 | `scripts/host/setup.sh` | Runs on the host: stores and checks your OpenRouter key, checks each App's config |
 | `scripts/host/mint_token.sh` | Runs on the host: mints one App's tokens for one repo, signing with a key file or a YubiKey |
 | `manifests/` | Reusable run lists (`quick.csv`) |
+| `playground/`, `scripts/playground.sh` | PRs with planted issues and an answer key (`calc` today), built into a local repo that `smrt-review` and `smrt-nvim` run on without GitHub. See `playground/README.md` |
 | `tests/smoke.sh` | End-to-end check with fake `opencode` and `gh`; no network, key or App |
+| `tests/playground.sh` | The playground builds, its answer key matches its code, and `smrt-review` runs on it offline |
 | `.devcontainer/` | pixi bookworm base image, OpenCode 1.18.28, git, github-cli and claude-code features, the token and secrets mounts; `devcontainer-lock.json` pins the features |
 
 ## Findings format
@@ -133,6 +137,8 @@ Permissions, for every review lens: deny `edit`, `webfetch`, `task`, `skill` and
 - it writes the diff, `pr.json` and `comments.json`;
 - it checks the head didn't move while fetching;
 - it adds the reviews folder to `.git/info/exclude`.
+
+A local PR skips all of that: when the repo's git config has `smrt.offline` set, the runner expects `refs/smrt/pr-<N>`, the diff and `pr.json` to be there already and never touches GitHub, so it needs no tokens. `scripts/playground.sh` sets it on the playground repos it builds. It lives in git config, not a tracked file, so a PR can't turn it on.
 
 Then each row runs `lib/review.sh`. A failed row doesn't stop the rest. The command exits non-zero at the end and prints a summary of the head's findings and errors. `pr-<N>.runs.csv` records each requested run with its head, skipped ones included.
 

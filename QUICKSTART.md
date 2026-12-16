@@ -60,6 +60,8 @@ smrt-nvim +'Findings 51'
 - **The code:** `gd` goes to a definition (into the project's dependencies too), `grr` lists references, `K` shows docs, `<C-o>` goes back. `<space>fD` diffs the file against the PR's base; `<space>fP` opens the whole PR diff.
 - **Tests and debugging:** `<space>ft` runs the finding's test; `<space>fT` runs it under the debugger, stopping at the finding's breakpoints (`<F5>` continue, `<F10>`/`<F11>` step, `<space>ds` variables). Both need the project's environment, so they work in its dev container, not in a bare checkout.
 
+To try it without a real PR, build the playground, a small PR with planted issues and an answer key (`playground/README.md`): `scripts/playground.sh`, then `cd playground/build/calc && smrt-nvim +'Findings 1'`.
+
 `:SmrtKeys` lists the keys; `:SmrtInfo` shows what's loaded and available.
 
 ## Your own lens

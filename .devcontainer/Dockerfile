@@ -12,8 +12,10 @@ RUN groupadd --gid $USER_GID $USERNAME \
 
 # Only what has to exist at build time: the OpenCode installer needs curl and unzip, and the
 # smrt-* scripts need jq. git, gh and the usual utilities come from devcontainer features.
+# pytest, for the playground (scripts/playground.sh): its tests are plain Python, so the lenses
+# and smrt-nvim can run them with nothing else installed.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip jq \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip jq python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 
 # OpenCode installs per user, into ~/.opencode/bin, so this runs after USER. The version is

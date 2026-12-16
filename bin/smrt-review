@@ -29,15 +29,24 @@ else
 fi
 
 # Once per PR, so parallel runs never race on it. All of it as the App, read-only.
-bot_git read fetch -q "$(bot_url origin)" "+refs/pull/$pr/head:refs/smrt/pr-$pr"
-sha=$(git rev-parse "refs/smrt/pr-$pr")
-bot_gh read pr diff "$pr" > "$out/pr-$pr.diff"
-bot_gh read pr view "$pr" --json number,title,body,url,baseRefName,headRefName,headRefOid,isCrossRepository \
-  > "$out/pr-$pr.pr.json"
-bot_gh read api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" | jq -s 'add // []' \
-  > "$out/pr-$pr.comments.json"
-[ "$(jq -r .headRefOid "$out/pr-$pr.pr.json")" = "$sha" ] ||
-  { echo "PR #$pr moved while fetching; run again" >&2; exit 1; }
+# A local PR (smrt.offline in the repo's git config, e.g. a playground from scripts/playground.sh)
+# had this done already, and never touches GitHub. Git config, not a tracked file, so a PR can't
+# turn it on.
+if [ "$(git config --bool smrt.offline || true)" = true ]; then
+  sha=$(git rev-parse -q --verify "refs/smrt/pr-$pr") && [ -s "$out/pr-$pr.diff" ] && [ -s "$out/pr-$pr.pr.json" ] ||
+    { echo "smrt.offline is set, but PR #$pr has no local setup (refs/smrt/pr-$pr, $out/pr-$pr.diff," \
+           "pr.json): rebuild it with scripts/playground.sh" >&2; exit 1; }
+else
+  bot_git read fetch -q "$(bot_url origin)" "+refs/pull/$pr/head:refs/smrt/pr-$pr"
+  sha=$(git rev-parse "refs/smrt/pr-$pr")
+  bot_gh read pr diff "$pr" > "$out/pr-$pr.diff"
+  bot_gh read pr view "$pr" --json number,title,body,url,baseRefName,headRefName,headRefOid,isCrossRepository \
+    > "$out/pr-$pr.pr.json"
+  bot_gh read api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" | jq -s 'add // []' \
+    > "$out/pr-$pr.comments.json"
+  [ "$(jq -r .headRefOid "$out/pr-$pr.pr.json")" = "$sha" ] ||
+    { echo "PR #$pr moved while fetching; run again" >&2; exit 1; }
+fi
 
 # OpenCode looks models up in a catalog it downloads (models.dev) when it starts. In a fresh
 # container the first run can start before that finishes and see only the older list built into
@@ -55,6 +64,6 @@ done <<<"$rows"
 
 jq -r --arg s "$sha" 'select(.sha == $s) | if .error then "error  \(.run): \(.error)"
   elif .no_findings then "clean  \(.run): \(.note // "")"
-  elif .location then "\(.priority // "?")\t\(.location.path):\(.location.range.start.line // 1)  \(.message)"
+  elif .location then "\(.priority // "?")\t\(.model)\t\(.location.path):\(.location.range.start.line // 1)  \(.message)"
   else empty end' "$out/pr-$pr.jsonl" >&2
 [ "$failed" -eq 0 ] || { echo "$failed run(s) failed; see the error lines in $out/pr-$pr.jsonl" >&2; exit 1; }

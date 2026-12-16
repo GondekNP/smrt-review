@@ -1,0 +1,9 @@
+{
+  "number": 1,
+  "title": "Add summary statistics",
+  "body": "Adds mean, median, percent_change, running_totals and parse_numbers for the weekly report. total() is now an explicit loop, the same shape as running_totals. Tests cover the new functions.",
+  "url": "",
+  "baseRefName": "main",
+  "headRefName": "stats",
+  "isCrossRepository": false
+}
