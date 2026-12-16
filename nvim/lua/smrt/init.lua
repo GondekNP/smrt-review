@@ -90,8 +90,8 @@ local function at(loc)
 end
 
 -- What a finding has, at a glance: "#1 high · request.py:299 · ⏺ 2 · test idea · model". After
--- a test run, "test ✗" (failed: the finding is reproduced) or "test ✓".
-local mark = { failed = ' ✗', passed = ' ✓', skipped = ' –' }
+-- a test run, "test ✗" (failed: the finding is reproduced), "test ✓", or "test !" (it didn't run).
+local mark = { failed = ' ✗', passed = ' ✓', skipped = ' –', error = ' !' }
 function M.tags(f)
   local p, l = at(f.location)
   local r, t = f.repro or {}, { ('#%d %s'):format(f.n, f.priority or '?'), ('%s:%d'):format(vim.fs.basename(p), l) }
@@ -138,11 +138,22 @@ local function render()
 end
 M.render = render
 
--- A test's result (from neotest): marks the finding it was run for.
-function M.on_result(pos_id, status)
+-- A test's result (from neotest): marks the finding it was run for. neotest calls a run that
+-- never got to the test "failed" too (no pytest, a broken import, a crashed adapter), which would
+-- read as the finding reproduced. A real failure comes with pytest's report for that test
+-- (result.short); without one, it's an error: the test didn't run.
+function M.on_result(pos_id, result)
   local id = S.tests[pos_id]
   local f = id and S.by_id[id]
-  if f and f.result ~= status then f.result = status; vim.schedule(render) end
+  if not f then return end
+  local status = result.status
+  if status == 'failed' and (result.short or '') == '' then status = 'error' end
+  if f.result == status then return end
+  f.result = status
+  if status == 'error' then
+    say(('#%d: the test didn\'t run, so it says nothing about the finding; see the test output'):format(f.n), WARN)
+  end
+  vim.schedule(render)
 end
 
 function M.load(arg)
@@ -212,10 +223,15 @@ function M.current(quiet)
   elseif S.sheet and vim.api.nvim_buf_get_name(0) == S.sheet then
     id = sheet_id()
   else
+    -- A line can belong to several findings (one's line, another's related line). Then: the one
+    -- you were on (]f and [f set it), else the finding whose own line it is.
+    local here, own = {}, nil
     for _, d in ipairs(vim.diagnostic.get(0, { namespace = M.ns, lnum = vim.fn.line('.') - 1 })) do
-      id = d.user_data.smrt_id
-      if d.user_data.kind == 'finding' then break end
+      here[d.user_data.smrt_id] = true
+      if d.user_data.kind == 'finding' then own = own or d.user_data.smrt_id end
+      id = id or d.user_data.smrt_id
     end
+    if S.last and here[S.last] then id = S.last else id = own or id end
   end
   if id and S.by_id[id] then S.last = id elseif quiet then return nil end
   local f = S.by_id[S.last or '']
@@ -239,6 +255,7 @@ local function sheet_win()
 end
 
 local function scroll_sheet(w, f)
+  S.shown = f.id
   vim.api.nvim_win_call(w, function()
     vim.fn.cursor(1, 1)
     if vim.fn.search('\\V[[' .. f.id .. ']]', 'cW') > 0 then vim.cmd('normal! zt') end
@@ -265,7 +282,29 @@ function M.follow()
   if not S.sheet or (S.sheet and vim.api.nvim_buf_get_name(0) == S.sheet) then return end
   local w = sheet_win(); if not w then return end
   local f = M.current(true)
-  if f and f.id ~= S.shown then S.shown = f.id; scroll_sheet(w, f) end
+  if f and f.id ~= S.shown then scroll_sheet(w, f) end
+end
+
+-- Makes a finding the current one and shows it in the detail: for ]f and [f, which know which
+-- finding they stepped to even where a line has several.
+function M.select(id)
+  local f = S.by_id[id]; if not f then return end
+  S.last = id
+  local w = sheet_win()
+  if w and S.shown ~= id then scroll_sheet(w, f) end
+end
+
+-- Keeps the detail on its finding when the layout changes. A panel opening (neotest's output,
+-- the debugger's) resizes the windows, and the resize can scroll the sheet to the end of the
+-- finding's section, so the next finding's heading is what you see. If the finding's own
+-- heading has gone out of view, put it back at the top; if you've scrolled and it still shows,
+-- leave it.
+function M.keep_detail()
+  local w = sheet_win(); local f = w and S.by_id[S.shown or '']
+  if not f then return end
+  local info = vim.fn.getwininfo(w)[1]
+  local head = vim.api.nvim_win_call(w, function() return vim.fn.search('\\V[[' .. f.id .. ']]', 'nw') end)
+  if head == 0 or head < info.topline or head > info.botline then scroll_sheet(w, f) end
 end
 
 -- The PR's base commit: merge-base of the head with origin/<base>, or <base>.
@@ -369,8 +408,11 @@ function M.setup()
   c('FindingTest', function(o) M.test(o.args) end, { nargs = '?' })
   c('FindingDebug', function(o) M.debug(o.args) end, { nargs = '?' })
   c('SmrtInfo', M.info, {})
-  vim.api.nvim_create_autocmd({ 'CursorMoved' }, { group = vim.api.nvim_create_augroup('smrt', {}),
+  local group = vim.api.nvim_create_augroup('smrt', {})
+  vim.api.nvim_create_autocmd({ 'CursorMoved' }, { group = group,
     callback = function() if S.sheet then M.follow() end end })
+  vim.api.nvim_create_autocmd({ 'WinResized' }, { group = group,   -- after edgy has placed things
+    callback = function() if S.sheet then vim.schedule(M.keep_detail) end end })
   vim.diagnostic.config({
     virtual_text = { spacing = 4, prefix = '', format = function(d) return d.user_data.short end },
     signs = { text = { [sev.ERROR] = '▲', [sev.WARN] = '▲', [sev.INFO] = '△', [sev.HINT] = '↳' } },

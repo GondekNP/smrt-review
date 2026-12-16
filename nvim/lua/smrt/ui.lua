@@ -38,6 +38,10 @@ local function trouble_setup(trouble)
         sort = { 'item.user_data.n', 'item.user_data.order' },
         format = '{smrt_at} {message:md}',
         win = { type = 'split', position = 'right' },
+        -- ]f and [f step from the last step, like :cnext. Following the cursor would put the list on
+        -- the last item at the cursor's line, and items share lines (a finding's line is often
+        -- another's related line), so stepping would skip ahead or get stuck.
+        follow = false,
       },
     },
   })
@@ -94,7 +98,7 @@ local function neotest_setup(neotest)
     consumers = {
       smrt = function(client)
         client.listeners.results = function(_, results)
-          for id, r in pairs(results) do smrt.on_result(id, r.status) end
+          for id, r in pairs(results) do smrt.on_result(id, r) end
         end
         return {}
       end,
@@ -149,7 +153,11 @@ function M.open()
   if f then
     smrt.jump(f)
     smrt.detail(f)
-    vim.defer_fn(function() smrt.detail(f) end, 100)   -- again once edgy has placed and sized it
+    vim.defer_fn(function()
+      smrt.detail(f)                                   -- again once edgy has placed and sized it
+      -- the list on the finding you're at, so the first ]f goes on to the next item
+      if has('trouble') then pcall(require('trouble').first, { mode = 'findings', jump = false }) end
+    end, 100)
   end
 end
 
@@ -165,11 +173,21 @@ function M.setup()
   vim.api.nvim_create_autocmd('User', { pattern = 'SmrtFindings', nested = true, callback = function() M.open() end })
 
   local k = vim.keymap.set
-  local function step(dir)
+  local function step(dir)        -- then tell smrt which finding: the line may hold several
     return function()
       if t and t.is_open('findings') then
         t[dir]({ mode = 'findings', jump = true })
-      else vim.cmd(dir == 'next' and 'silent! cnext' or 'silent! cprev') end
+        vim.schedule(function()   -- Trouble moves in a scheduled callback too; read it after
+          for _, v in ipairs(require('trouble.view').get({ open = true, mode = 'findings' })) do
+            local at = v.view:at(); local d = at and at.item and at.item.item
+            if d and d.user_data then smrt.select(d.user_data.smrt_id) end
+          end
+        end)
+      else
+        vim.cmd(dir == 'next' and 'silent! cnext' or 'silent! cprev')
+        local it = vim.fn.getqflist()[vim.fn.getqflist({ idx = 0 }).idx]
+        if it and it.user_data then smrt.select(it.user_data.id) end
+      end
     end
   end
   k('n', ']f', step('next'), { desc = 'next finding or related line' })

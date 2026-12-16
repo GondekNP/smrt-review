@@ -65,7 +65,7 @@ smrt-nvim +'Findings 51'
 ├─────────────┴─────────────────────────────┴───────────────────────────────────────┘
 ```
 
-- **Findings, right:** one group per finding, most severe first. The heading says what it has: `⏺ 2` breakpoints, a `test` or only a `test idea`, and once you've run it, `test ✗` (it fails: the finding is real) or `test ✓`. Under it, the finding's line and the related code it leads to (`↳`). `<Enter>` jumps there; `]f` and `[f` step through from anywhere.
+- **Findings, right:** one group per finding, most severe first. The heading says what it has: `⏺ 2` breakpoints, a `test` or only a `test idea`, and once you've run it, `test ✗` (it fails: the finding is real), `test ✓`, or `test !` (it didn't run, e.g. no pytest: it says nothing about the finding). Under it, the finding's line and the related code it leads to (`↳`). `<Enter>` jumps there; `]f` and `[f` step through the list in order, from anywhere.
 - **Detail, under it:** the write-up of the finding you're on (it follows you): what's wrong, related code (`gF` on a `path:line` opens it), how to reproduce it, a draft review comment.
 - **In the code:** `▲` marks a finding's line, `↳` a related line, with a short note at the end of the line. `gd` goes to a definition (into the project's dependencies too), `grr` lists references, `K` shows docs, `<C-o>` goes back.
 - **Files, left:** the repo, with the PR's changes marked against its base (`<space>e` toggles it). `<space>fD` diffs the finding's file against the base, `<space>fP` the whole PR (`<space>fq` closes the diff).

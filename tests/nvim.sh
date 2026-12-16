@@ -23,6 +23,16 @@ jq -cn --arg s "$sha" '{id: "maintainability-m1-\($s[0:7])-1", run: "maintainabi
 jq -cn --arg s "$sha" '{run: "maintainability-m2-\($s[0:7])", id: "x", model: "m2", lens: "maintainability", sha: $s,
   run_at: "2026-12-06T00:00:01Z", no_findings: true, note: "looked"}' >> "$r/pr-7.jsonl"
 echo '{"baseRefName": "main"}' > "$r/pr-7.pr.json"
+# PR 8: three findings that share lines, as real reviews do: B's line is A's, C's line is B's
+# related line, and A and C share a related line. ]f must step through them in order, with the
+# list and the detail on the finding it stepped to.
+for x in 'A high 3 tests/test_calc.py 4' 'B medium 3 calc.py 5' 'C low 5 tests/test_calc.py 4'; do
+  read -r n p l rp rl <<<"$x"
+  jq -cn --arg s "$sha" --arg n "$n" --arg p "$p" --argjson l "$l" --arg rp "$rp" --argjson rl "$rl" \
+    '{id: "m-\($n)", run: "maintainability-m1-\($s[0:7])", model: "m1", lens: "maintainability", sha: $s,
+      run_at: "2026-12-06T00:00:00Z", message: "finding \($n)", priority: $p, location: {path: "calc.py", range: {start: {line: $l}}},
+      related_locations: [{message: "related to \($n)", location: {path: $rp, range: {start: {line: $rl}}}}]}'
+done > "$r/pr-8.jsonl"
 cat > "$t/check.lua" <<'LUA'
 local smrt, fails = require('smrt'), {}
 local function check(c, m) if not c then table.insert(fails, m) end end
@@ -87,6 +97,16 @@ check(smrt.breakpoints() == true, 'breakpoints set')
 local n = 0; for _, l in pairs(require('dap.breakpoints').get()) do n = n + #l end
 check(n == 1, 'one breakpoint set, got ' .. n)
 check(require('dap').adapters.python ~= nil, 'debugpy adapter registered')
+-- neotest's results, as it reports them: a run that never reached the test (no pytest, a broken
+-- import) is "failed" with no pytest report, and must not read as the finding reproduced
+local f1 = S.findings[1]
+S.tests['fake::t'] = f1.id
+smrt.on_result('fake::t', { status = 'failed', errors = {}, output = '/dev/null' })
+check(f1.result == 'error' and smrt.tags(f1):match('test !') ~= nil,
+  'a failed run with no pytest report is an error (test !): ' .. tostring(f1.result) .. ', ' .. smrt.tags(f1))
+smrt.on_result('fake::t', { status = 'failed', short = 'E  assert 2 == 3', errors = { { line = 4, message = 'assert 2 == 3' } } })
+check(f1.result == 'failed', 'with pytest\'s report it is a failure: ' .. tostring(f1.result))
+f1.result = nil; S.tests['fake::t'] = nil
 if vim.env.PYTEST == '1' then
   smrt.test()
   check(wait(60000, function() return S.findings[1].result ~= nil end), 'neotest ran the test')
@@ -106,6 +126,25 @@ if vim.env.PYTEST == '1' then
   check(wait(5000, function() return #wins_by_ft('dapui_scopes') == 1 end), 'the variables panel opens')
   pcall(dap.terminate)
   wait(3000, function() return dap.session() == nil end)
+end
+-- stepping through findings that share lines (PR 8)
+vim.api.nvim_set_current_win(code)
+vim.cmd('Findings 8')
+S = smrt._state()
+check(#S.findings == 3, 'PR 8: three findings loaded, got ' .. #S.findings)
+wait(3000, function()
+  local ls = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(wins_by_ft('trouble')[1]), 0, -1, false)
+  return #vim.tbl_filter(function(l) return l:match('#3 low') end, ls) > 0 end)
+vim.wait(300)
+local want = { { 'test_calc.py', 4, 'm-A' }, { 'calc.py', 3, 'm-B' }, { 'calc.py', 5, 'm-B' },
+               { 'calc.py', 5, 'm-C' }, { 'test_calc.py', 4, 'm-C' } }
+for i, w in ipairs(want) do
+  local function here() return ('%s:%d'):format(vim.fs.basename(vim.api.nvim_buf_get_name(0)), vim.fn.line('.')) end
+  vim.api.nvim_feedkeys(vim.keycode(']f'), 'x', false)
+  vim.wait(1000, function() return here() == w[1] .. ':' .. w[2] and S.last == w[3] and S.shown == w[3] end, 20)
+  local at = here()
+  check(at == w[1] .. ':' .. w[2] and S.last == w[3] and S.shown == w[3],
+    ('PR 8, ]f #%d: want %s:%d on %s, got %s on %s (detail %s)'):format(i, w[1], w[2], w[3], at, tostring(S.last), tostring(S.shown)))
 end
 vim.fn.writefile(#fails == 0 and { 'ok' } or fails, vim.env.OUT)
 vim.cmd('qa!')
