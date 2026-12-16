@@ -7,7 +7,8 @@
 # at the finding's breakpoint.
 set -euo pipefail
 command -v smrt-nvim >/dev/null || { echo "no smrt-nvim: scripts/install.sh --nvim" >&2; exit 1; }
-t=$(mktemp -d "${TMPDIR:-/tmp}/smrt-nvim.XXXX"); trap 'rm -rf "$t"' EXIT
+t=$(mktemp -d "${TMPDIR:-/tmp}/smrt-nvim.XXXX"); bg=; trap '[ -z "$bg" ] || kill "$bg" 2>/dev/null; rm -rf "$t"' EXIT
+export XDG_STATE_HOME="$t/state"                      # swap files and logs stay in here
 cd "$t" && git init -q -b main && git config user.email t@t.invalid && git config user.name t
 printf 'def total(xs):\n    return sum(xs)\n' > calc.py; mkdir tests
 printf 'from calc import total\n\ndef test_total():\n    assert total([1, 2]) == 3\n' > tests/test_calc.py
@@ -48,6 +49,9 @@ vim.o.columns, vim.o.lines = 200, 50
 local code = vim.api.nvim_get_current_win()
 vim.cmd('Findings 7')
 local S = smrt._state()
+-- calc.py is open, and changed, in another Neovim: its swap file must not stop :Findings (E325)
+check(S.root ~= nil and vim.bo[vim.fn.bufnr(S.root .. '/calc.py')].readonly,
+  'a file another Neovim has open is loaded read-only, and :Findings carries on')
 check(#S.findings == 1, 'one finding loaded')
 -- as diagnostics: the finding at calc.py:3, its related line at tests/test_calc.py:4
 local ds = vim.diagnostic.get(nil, { namespace = smrt.ns })
@@ -152,6 +156,10 @@ LUA
 py=${SMRT_PYTHON:-$(command -v python3 || true)}
 pytest=0; [ -n "$py" ] && "$py" -c 'import pytest' 2>/dev/null && pytest=1
 [ $pytest = 1 ] || echo "(no pytest in ${py:-python3}: skipping the test run and the debugger; set SMRT_PYTHON)" >&2
+# another Neovim with calc.py open and changed, so it has a swap file
+smrt-nvim --headless -c 'normal! Ox' calc.py >/dev/null 2>&1 & bg=$!
+for _ in $(seq 50); do [ -n "$(ls "$XDG_STATE_HOME"/smrt-nvim/swap/ 2>/dev/null)" ] && break; sleep 0.1; done
+[ -n "$(ls "$XDG_STATE_HOME"/smrt-nvim/swap/ 2>/dev/null)" ] || { echo "the other Neovim made no swap file" >&2; exit 1; }
 OUT="$t/out" PYTEST=$pytest SMRT_PYTHON="$py" timeout 300 smrt-nvim --headless -c "luafile $t/check.lua" >"$t/log" 2>&1 || true
 if [ "$(cat "$t/out" 2>/dev/null)" = ok ]; then echo "nvim UI: all checks passed"
 else echo "nvim UI FAILED:" >&2; cat "$t/out" >&2 2>/dev/null || { echo "(no output)" >&2; tail -20 "$t/log" >&2; }; exit 1; fi

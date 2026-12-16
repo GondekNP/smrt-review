@@ -109,14 +109,33 @@ local function short(s, n)
   return #s > n and (s:sub(1, n - 1) .. '…') or s
 end
 
+-- A repo file in a buffer, loaded. If another Neovim has it open (it has a swap file), the file
+-- is loaded read-only, without the swap prompt: from Lua, bufload() raises the prompt as an error
+-- (E325), which stopped :Findings halfway, and SwapExists doesn't fire for it. With the first swap
+-- name taken, this buffer gets the next one (.swo), which is how we tell.
+local function load_buf(path)
+  local buf = vim.fn.bufadd(S.root .. '/' .. path)
+  if vim.api.nvim_buf_is_loaded(buf) then return buf end
+  local sm = vim.o.shortmess
+  vim.opt.shortmess:append('A')                       -- no ATTENTION prompt for a swap file
+  local ok, err = pcall(vim.fn.bufload, buf)
+  vim.o.shortmess = sm
+  if not ok then say(('couldn\'t load %s: %s'):format(path, err), WARN) end
+  local sw = vim.fn.swapname(buf)
+  if sw ~= '' and not sw:match('%.swp$') then
+    vim.bo[buf].readonly = true
+    say(('%s has a swap file (open in another Neovim, or left by a crash); opened read-only here'):format(path), WARN)
+  end
+  return buf
+end
+
 -- The findings, as diagnostics on their files: each finding at its line, each related line as a
 -- hint pointing back to it.
 local function render()
   vim.diagnostic.reset(M.ns)
   local by_buf = {}
   local function add(path, d)
-    local buf = vim.fn.bufadd(S.root .. '/' .. path)
-    vim.fn.bufload(buf)
+    local buf = load_buf(path)
     by_buf[buf] = by_buf[buf] or {}
     table.insert(by_buf[buf], d)
   end
@@ -345,7 +364,7 @@ function M.breakpoints(f)
   for _, b in ipairs(bps) do
     local p, l = b:match('^(.-):(%d+)')
     if p then
-      local buf = vim.fn.bufadd(S.root .. '/' .. p); vim.fn.bufload(buf)
+      local buf = load_buf(p)
       dapbp.set({}, buf, tonumber(l)); n = n + 1
     end
   end
